@@ -21,11 +21,14 @@ export default {
       if(!env.TAVILY_API_KEY||!env.DECISIONFLOW_ACCESS_CODE) return json({error:"Server secrets not configured"},503);
       if(request.headers.get("Authorization")!=="Bearer "+env.DECISIONFLOW_ACCESS_CODE) return json({error:"Invalid access code"},401);
       try {
-        const [official,community]=await Promise.all([
-          search(env,"Apple MacBook Air M4 13-inch 2025 vs MacBook Pro 14-inch base M4 2024 official technical specifications",["apple.com"]),
+        const [air,pro,community]=await Promise.all([
+          search(env,"MacBook Air (13-inch, M4, 2025) Tech Specs",["support.apple.com"]),
+          search(env,"MacBook Pro (14-inch, M4, 2024) Tech Specs base M4",["support.apple.com"]),
           search(env,"MacBook Air M4 versus MacBook Pro base M4 real owner experiences",["reddit.com"])
         ]);
-        return json({official,community,requestedSearches:2});
+        const exactAir=air.filter(r=>/MacBook Air\s*\(13-inch,\s*M4,\s*2025\)/i.test(r.title)&&/Tech Specs/i.test(r.title));
+        const exactPro=pro.filter(r=>/MacBook Pro\s*\(14-inch,\s*M4,\s*2024\)/i.test(r.title)&&/Tech Specs/i.test(r.title));
+        return json({air:exactAir,pro:exactPro,community,requestedSearches:3});
       } catch(error) {return json({error:error instanceof Error && /^Search service returned HTTP \d+$/.test(error.message)?error.message:"Search request failed"},502);}
     }
     return env.ASSETS.fetch(request);
