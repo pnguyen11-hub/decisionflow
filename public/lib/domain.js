@@ -2,6 +2,14 @@
 export const profiles = {
   housing: ['rent', 'commute', 'area', 'deposit', 'lease'],
   transport: ['monthly', 'upfront', 'commute', 'trip'],
+  phone: ['price','display','playback','streamed','grams','capacity','camera'],
+  tablet: ['price','display','grams','capacity','web'],
+  laptop: ['price','display','weight','ram','ssd'],
+  headphones: ['price','listening','grams'],
+  television: ['price','display','refresh'],
+  wearable: ['price','runtime','grams'],
+  electronics: ['price','grams'],
+  // Retain the original row schema for previously saved device reports.
   device: ['price', 'web', 'video', 'weight', 'thunderbolt', 'ssd'],
   service: ['monthly', 'upfront', 'term'],
   general: ['price', 'monthly', 'time', 'term']
@@ -13,6 +21,16 @@ const metric = (label, unit, direction, basis) => ({
   basis
 });
 export const metrics = {
+  ram: metric('Base memory', 'GB', 1, 'Standard installed RAM of the base configuration'),
+  display: metric('Display size', 'in', 0, 'Diagonal screen size'),
+  playback: metric('Video playback', 'hours', 1, 'Manufacturer maximum, local video playback'),
+  streamed: metric('Streamed video playback', 'hours', 1, 'Manufacturer maximum, streamed playback'),
+  grams: metric('Weight', 'g', -1, 'Product weight without packaging or accessories'),
+  capacity: metric('Base internal storage', 'GB', 1, 'Standard internal capacity of the base configuration'),
+  camera: metric('Main camera resolution', 'MP', 0, 'Main rear camera sensor, not a camera quality score'),
+  listening: metric('Listening time', 'hours', 1, 'One charge, noise cancellation on'),
+  refresh: metric('Native refresh rate', 'Hz', 1, 'Native panel rate'),
+  runtime: metric('Typical battery life', 'hours', 0, 'Manufacturer typical-use claim; test methods vary'),
   total: metric('Estimated total cost', 'USD', -1, 'Your selected time horizon and confirmed cost assumptions'),
   personal: metric('Fit for my intended use', 'out of 5', 1, 'Your source-linked assessment against the same goal'),
   rent: metric('Monthly rent', 'USD/mo', -1, 'Base rent, before fees'),
@@ -32,13 +50,46 @@ export const metrics = {
   thunderbolt: metric('Thunderbolt 4 ports', 'ports', 1, 'Built-in Thunderbolt 4 ports only'),
   ssd: metric('Standard SSD', 'GB', 1, 'Base storage only, excludes optional upgrades')
 };
-export function profileFor(names) {
-  const value = names.join(' ').toLowerCase();
-  if (/apartment|studio|housing|dorm|renting|on.campus|residence hall/.test(value)) return 'housing';
-  if (/\b(uber|lyft|bus|ride|car|transit|train|biking)\b/.test(value)) return 'transport';
-  if (/macbook|laptop|ipad|iphone|tablet|thinkpad|pixel|galaxy|surface/.test(value)) return 'device';
-  if (/subscription|plan\b|membership|service/.test(value)) return 'service';
+export const profileLabels = {
+  phone:'Phones', tablet:'Tablets', laptop:'Laptops', headphones:'Headphones',
+  television:'TVs and monitors', wearable:'Smartwatches', electronics:'Mixed electronics',
+  housing:'Housing', transport:'Transportation', service:'Services and plans', general:'Other decision'
+};
+const productTypes = [
+  ['headphones', /\b(?:airpods|earbuds?|headphones?|headsets?|wh-1000xm\w*|wf-1000xm\w*|galaxy buds|pixel buds|quietcomfort)\b/i],
+  ['wearable', /\b(?:apple watch|pixel watch|galaxy watch|smartwatch|fitbit|garmin)\b/i],
+  ['tablet', /\b(?:ipad|tablets?|galaxy tab|pixel tablet|surface pro|kindle fire)\b/i],
+  ['laptop', /\b(?:macbook|laptops?|thinkpad|chromebook|surface laptop|galaxy book|zenbook|vivobook|ideapad|inspiron|dell xps|rog zephyrus|hp spectre)\b/i],
+  ['phone', /\b(?:iphone|phones?|smartphones?|pixel(?:\s+\d+[a-z]?)?|galaxy\s+(?:[sazmf]\s?\d+|z\s+(?:flip|fold)\s?\d*|note)|oneplus|xperia|redmi|moto g)\b/i],
+  ['television', /\b(?:televisions?|tvs?|smart tv|monitor|bravia|ultragear)\b/i]
+];
+function typeFor(name) {
+  for (const [type, pattern] of productTypes) if (pattern.test(name)) return type;
+  if (/apartment|studio|housing|dorm|renting|on.campus|residence hall/i.test(name)) return 'housing';
+  if (/\b(uber|lyft|bus|ride|car|transit|train|biking)\b/i.test(name)) return 'transport';
+  if (/subscription|plan\b|membership|service/i.test(name)) return 'service';
   return 'general';
+}
+export function profileFor(names) {
+  const types = names.map(typeFor);
+  if (types.every(t => t === types[0])) return types[0] || 'general';
+  if (types.every(t => productTypes.some(([key]) => key === t))) return 'electronics';
+  const known = [...new Set(types.filter(t => t !== 'general'))];
+  return known.length===1 && ['housing','transport','service'].includes(known[0]) ? known[0] : 'general';
+}
+export function criteriaFor(profile, names) {
+  const keys=profiles[profile];
+  if(profile!=='laptop' || !names.length || !names.every(name=>/\bMacBook\b/i.test(name))) return keys;
+  const batteryTests=['web','video'];
+  const baseM4=names.every(name=>/\bM4\b/i.test(name) && !/\bM4\s+(?:Pro|Max)\b/i.test(name));
+  return [...keys,...batteryTests,...(baseM4?['thunderbolt']:[])];
+}
+export function resolveProfile(names, hint) {
+  const type = profileFor(names);
+  return type !== 'general' || !Object.hasOwn(profileLabels,hint) ? type : hint;
+}
+export function iPhoneModelsIn(text) {
+  return [...text.toLowerCase().matchAll(/iphone\s+(?:se|air|\d+[a-z]?)(?:\s+(?:pro max|pro|plus|mini))?/g)].map(hit=>hit[0]);
 }
 export function publicURL(raw) {
   if (!raw || typeof raw !== 'string' || raw.length > 1800) return '';

@@ -1,11 +1,17 @@
 # Development review
 
+## Private research update
+
+The new checks cover two-name web research without links or files, automatic phone and mixed-product criteria, a repeatable private session, both provider adapters, free-plan checks and credit limits that survive process restarts. Four HTTP integration tests send real HTTP messages through the loopback handler over local socket pairs and run the actual Worker subprocess against mocked upstreams. The browser test replays its response and verifies a names-only request and cited report. Run `python3 tests/private_http.py` alongside the existing Node and browser checks.
+
+The provider tests use fixtures. A private account run requires the owner to finish the launcher’s secure setup and submit a comparison. A diagnostic receipt is written by the local server after each request.
+
 ## Executed checks
 
 | Area | Result |
 | --- | --- |
-| Node 24.22.3 | 28 automated tests passed. The Worker tests used fake provider responses and a real in-memory SQLite database behind the storage adapter. |
-| Browser | 37 checks passed in Chromium through Qt WebEngine 6.9.2, serving the project files from a private test origin. |
+| Node 24.22.3 | 33 automated tests passed. The Worker tests used fake provider responses and a real in-memory SQLite database behind the storage adapter. |
+| Browser | 42 checks passed in Chromium through Qt WebEngine 6.9.2, serving the project files from a private test origin. |
 | Evidence | Tested two and three options, different decision types, ambiguous and incorrect MacBook editions, an incorrect excerpt model, rejected citations, conflicting values, incompatible units, missing storage and duplicate sources. |
 | Scoring and cost | Tested priority changes, near ties, deal-breakers, budget, high-stakes limits, source-linked personal ratings, missing values, zero weights, and a switch in recommendation as the cost horizon changes. |
 | Files | Read a generated text PDF and recognized text in a generated English PNG using the actual local readers. Checked rejected signatures, MIME mismatches, oversize inputs and excessive image dimensions. |

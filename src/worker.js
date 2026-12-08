@@ -1,6 +1,5 @@
 import {
-  profileFor,
-  profiles,
+  resolveProfile,
   validateOptions
 } from '../public/lib/domain.js';
 import {
@@ -93,7 +92,7 @@ export function createWorker(provider = tavily) {
       try {
         const body = await input(request);
         options = validateOptions(body?.options);
-        profile = Object.hasOwn(profiles, body?.profile) ? body.profile : profileFor(options.map(o => o.name));
+        profile = resolveProfile(options.map(o => o.name), body?.profile);
       } catch (e) {
         return json({
           error: e instanceof Error ? e.message : 'Check your options.'

@@ -4,7 +4,11 @@ A research workspace for comparing two to four options. Start with two names, ad
 
 ## Try it privately
 
-On this Mac, open **Preview.command** in the project folder. Choose **Explore a report** to try a fictional housing comparison, or **Start a comparison** to compare your own reviewed notes. The preview runs on your computer at port 4173. Keep the terminal window open while using it.
+On this Mac, double-click **Preview.command**. On the first launch, Terminal asks you to connect Tavily and Cloudflare Workers AI. Use a Tavily Free account with pay-as-you-go off and a Workers Free account. Enter the Tavily API key, Cloudflare account ID and account-scoped Workers AI API token in the hidden prompts. The launcher can remember this connection in Mac Keychain. Use **Workers AI > Use REST API** in the Cloudflare dashboard for the token and account ID. The production Worker’s existing encrypted secrets and bindings stay in Cloudflare.
+
+The launcher opens a one-use sign-in link on 127.0.0.1. In that browser, enter two names such as **iPhone 15** and **iPhone 16**, then click **Research these options**. It automatically searches Tavily and sends matched excerpts to Workers AI for source selection. Click **Review criteria and preferences** first if you want to adjust personal details. Links, files and notes are optional. Manual-only mode appears only when you have added notes. With no provider connection, the app explains the setup step and still offers the labeled sample. The launcher uses port 4174 if the old preview already occupies port 4173. Each port has its own browser library.
+
+[Open Tavily](https://app.tavily.com/) · [Cloudflare account and token instructions](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
 
 For a fresh checkout, use Python 3 for the preview and Node 22.13+ for the build and tests. The basic website works before installing the document readers. To enable them and run the project:
 
@@ -19,12 +23,22 @@ Text PDFs, PNGs and JPEGs are processed in the browser using locally served asse
 
 ## Working features
 
-- Housing, devices, transport, services and general comparisons, with an editable decision type.
+- Phone, tablet, laptop, headphone, smartwatch, TV, housing, transport, service and general comparisons. The app selects criteria from the option names. Mixed electronics share cost and weight. Base M4 MacBook comparisons include Thunderbolt 4 and separate web and streaming battery tests. Phone comparisons use display, storage, camera and separate video playback measures.
 - Protected, streamed web research through Tavily, with optional source selection by Workers AI. A separate, public sample works without a key.
 - Source-linked measurements, excerpt inspection, unknowns, conflicts, community accounts, review findings and budget checks.
 - Weighted priorities, source-linked personal assessments, cost assumptions, and a one-to-120-month time horizon.
 - Local save, reopen, rename, search and delete. The same options and profile can reuse saved web evidence up to seven days old. Refreshing older evidence is an explicit action.
 - Responsive light, dark and system appearances. All six course writing placeholders are in `public/index.html` for the student to complete.
+
+## Private live testing
+
+The Python launcher serves assets from loopback and runs the Node Worker adapter for each authorized research request. An exact Host and Origin check and an HttpOnly, SameSite session cookie protect the endpoint. Both providers use fixed HTTPS destinations. Uploaded files and personal goals stay in the browser. API keys and the Cloudflare account ID stay in the backend. The launcher does not create a public Worker, tunnel or preview URL.
+
+The private adapter reads Tavily’s account usage before reserving credits. An unreadable plan, a paid plan, enabled paid overage or insufficient free credits stops the search. Confirm Workers Free during setup because the inference token does not read billing settings. The private ledger reserves at most 16 basic searches per day, 120 per month, two runs per ten-minute window and two short AI calls per day. These lower caps are local to this computer. Both private and hosted testing consume the account’s existing provider allowances.
+
+For unattended use, set the server environment variables `TAVILY_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` and `DECISIONFLOW_FREE_ONLY=1` after checking both account plans. Interactive setup uses Mac Keychain if you choose to remember it. To replace that local connection, run `python3 Preview.command --setup`. To forget it, remove the item named `com.decisionflow.private-research.v1` in Keychain Access. No sign-in is needed to view the sample.
+
+A local SQLite file in `~/.decisionflow-private/` holds usage counters across restarts. The optional diagnostic readout in `last-run.json` records only a timestamp, HTTP status, successful Tavily call count and whether Workers AI responded. It contains neither the comparison names nor the provider credentials. The private adapter reports provider connection or quota errors in the page. A failed AI reading order can still leave a usable sourced report.
 
 ## How the research works
 

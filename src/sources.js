@@ -1,11 +1,11 @@
 import {
   publicURL,
-  ambiguous
+  ambiguous, iPhoneModelsIn
 } from '../public/lib/domain.js';
 const normalize = s => s.toLowerCase().normalize('NFKC').replace(/[‐‑–—]/g, '-').replace(/[^a-z0-9]+/g, ' ').trim();
 const domainIs = (host, list) => list.some(d => host === d || host.endsWith('.' + d));
 const brands = [
-  [/macbook|iphone|ipad|apple watch/i, 'apple.com'],
+  [/macbook|iphone|ipad|airpods|apple watch/i, 'apple.com'],
   [/thinkpad|lenovo/i, 'lenovo.com'],
   [/pixel|google one/i, 'google.com'],
   [/samsung|galaxy/i, 'samsung.com'],
@@ -30,6 +30,10 @@ export function roleOf(url, option) {
 export function matchesOption(title, name) {
   if (ambiguous(name)) return false;
   const text = ' ' + normalize(title) + ' ';
+  if (/iphone/i.test(name)) {
+    const asked=iPhoneModelsIn(name), found=iPhoneModelsIn(title);
+    if (asked.length && (!found.length || found.some(model=>model!==asked[0]))) return false;
+  }
   const terms = normalize(name).split(' ').filter(t => !['the', 'a', 'an', 'inch', 'in'].includes(t));
   if (/\b(vs|versus|compared|comparison)\b/i.test(title)) return false;
   if (/\bmacbook\b/i.test(name)) {
@@ -68,6 +72,13 @@ export function collect(results, option, now, sources) {
 }
 export function searchPlan(options, profile) {
   const topics = {
+    phone: 'official technical specifications diagonal display weight base storage main camera video playback',
+    tablet: 'display size internal storage weight battery web browsing specifications',
+    laptop: 'technical specifications battery testing base SSD display weight ports',
+    headphones: 'noise cancellation listening time per charge weight sound review',
+    television: 'panel diagonal display native refresh rate specifications',
+    wearable: 'typical battery life weight size specifications',
+    electronics: 'price weight everyday use limitations',
     device: 'technical specifications base configuration battery weight ports',
     housing: 'listing rent floor area lease deposit',
     transport: 'fares upfront recurring cost travel time',
@@ -96,7 +107,7 @@ export function searchPlan(options, profile) {
       query: o.name + ' owner or resident experience benefits complaints',
       domains: ['reddit.com']
     });
-  if (['device', 'housing', 'service'].includes(profile))
+  if (!['transport','general'].includes(profile))
     for (const o of eligible)
       if (plan.length < 8) {
         plan.push({

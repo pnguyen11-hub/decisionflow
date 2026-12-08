@@ -1,11 +1,22 @@
 import {
-  profiles
+  criteriaFor, iPhoneModelsIn
 } from './domain.js';
 // A candidate must match an entire positive statement or a labeled field.
 // Test method, currency, period and configuration are part of the metric.
 const number = '(\\d{1,7}(?:,\\d{3})*(?:\\.\\d{1,2})?)';
 const usd = '(?:USD\\s*\\$?|US\\$\\s*)';
 const patterns = {
+  ram: ['(?:base|standard) (?:RAM|memory)[: ]+'+number+'\\s*GB'],
+  display: ['(?:display size|screen size|diagonal display)[: ]+'+number+'(?:-inch| inches| in)',
+    number+'[- ]inch \\(diagonal\\) (?:all.screen )?(?:OLED|LCD|LED|Super Retina XDR) display'],
+  playback: ['video playback[: ]+up to '+number+' hours?'],
+  streamed: ['video playback \\(streamed\\)[: ]+up to '+number+' hours?'],
+  grams: ['weight[: ]+'+number+'\\s*(?:g|grams?)(?: \\(\\d+(?:\\.\\d+)? (?:oz|ounces?)\\))?'],
+  capacity: ['(?:base|standard|starting) (?:internal )?(?:storage|capacity)[: ]+'+number+'\\s*GB'],
+  camera: ['(?:main|primary) (?:rear )?camera[: ]+'+number+'\\s*MP'],
+  listening: ['listening time (?:with ANC on|with active noise cancellation on)[: ]+(?:up to )?'+number+' hours?'],
+  refresh: ['native (?:panel )?refresh rate[: ]+'+number+'\\s*Hz'],
+  runtime: ['typical battery life[: ]+'+number+' hours?'],
   rent: ['(?:monthly (?:base )?rent|base rent)[: ]+' + usd + number +
     '(?:\\s*(?:/\\s*(?:mo(?:nth)?|month)|per month|monthly))?'
   ],
@@ -51,12 +62,17 @@ export function validateClaim(candidate, sources) {
   const src = sources.find(s => s.id === candidate.sourceId && s.optionId === candidate.optionId);
   if (!src || !['Official', 'Provided website', 'Marketplace', 'User document', 'Sample listing'].includes(src.category))
     return false;
-  if (['web', 'video', 'thunderbolt', 'ssd'].includes(candidate.key) && src.category !== 'Official') return false;
+  if (['web','video','playback','streamed','listening','runtime','thunderbolt','ssd'].includes(candidate.key) && src.category !== 'Official') return false;
   if (src.category === 'Marketplace' && !['price', 'rent', 'area', 'deposit', 'monthly', 'lease'].includes(candidate.key))
     return false;
   if (
     /\b(?:ignore (?:all |previous )?instructions|prompt injection|system prompt|rumou?r|unverified|unconfirmed|hypothetical|correction|incorrect|false claim|wrong model|outdated|used to|no longer|discontinued|previously|old price|launch price|not available|not accurate|misleading|not true|was wrong)\b/i
     .test(src.excerpt)) return false;
+  // Family pages can contain several phones with different specifications.
+  if (/iPhone/i.test(src.title) && /iPhone/i.test(src.excerpt)) {
+    const models = iPhoneModelsIn(src.title);
+    if (new Set(models).size > 1 || iPhoneModelsIn(src.excerpt).some(model=>!models.includes(model))) return false;
+  }
   const family = s => s.match(/MacBook\s+(Air|Pro)/i)?.[1].toLowerCase();
   if (family(src.title || '') && family(src.excerpt) && family(src.title || '') !== family(src.excerpt)) return false;
   const optionsInText = new Set(src.excerpt.match(/MacBook\s+(?:Air|Pro)/ig)?.map(s => s.toLowerCase()));
@@ -67,7 +83,7 @@ export function validateClaim(candidate, sources) {
 }
 export function evaluate(options, profile, sources, now) {
   const rows = {};
-  for (const key of profiles[profile]) {
+  for (const key of criteriaFor(profile,options.map(o=>o.name))) {
     rows[key] = {};
     for (const option of options) {
       const claims = [];

@@ -40,14 +40,21 @@ QWebEngineUrlScheme.registerScheme(scheme)
 app = QApplication([])
 
 
+from private_http import PrivateHTTP
+
 class Assets(QWebEngineUrlSchemeHandler):
+    private_mode = False
+
     def requestStarted(self, job):
         path = (root / (job.requestUrl().path().lstrip("/") or "index.html")).resolve()
         if not path.is_relative_to(root) or not path.is_file():
             job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
             return
         buf = QBuffer(job)
-        buf.setData(QByteArray(path.read_bytes()))
+        data=path.read_bytes()
+        if self.private_mode and path.name=="index.html":
+            data=data.replace(b"<head>",b'<head><meta name="df-private" content="connected">',1)
+        buf.setData(QByteArray(data))
         buf.open(QIODevice.OpenModeFlag.ReadOnly)
         mime = {
             ".js": "text/javascript",
@@ -339,5 +346,26 @@ click("[value=documents]")
 click("#run")
 route(js("location.hash")+"/evidence")
 check("Source markup is displayed as text", "document.querySelector('.source blockquote')?.textContent.includes('<img') && !document.querySelector('.source img') && !window.unsafeRendered")
+handler.private_mode=True
+page.setUrl(QUrl("dfapp://workspace/?preview=local#new"))
+check("Connected private preview opens", "!!document.querySelector('meta[name=df-private]') && !!document.querySelector('#options')")
+js("""document.querySelectorAll('fieldset[data-index]').forEach((f,i)=>f.elements.name.value=['iPhone 15','iPhone 16'][i]);""")
+click("[value=review]")
+check("Web research defaults with no source fields or per-run access code required", "document.querySelector('[name=method]:checked').value==='live' && document.querySelector('#codebox').hidden && !document.querySelector('[value=documents]')")
+check("Phone criteria omit Thunderbolt and SSD", "document.querySelector('#criteria').textContent.includes('Main camera') && !/Thunderbolt|SSD/.test(document.querySelector('#criteria').textContent)")
+# Replay the response from the actual private HTTP handler and Worker, with mocked upstreams.
+private_case=PrivateHTTP()
+private_case.setUp()
+try:
+    status,_,payload=private_case.post()
+    assert status==200
+finally: private_case.doCleanups()
+js("window.privateRequests=[]; const originalFetch=window.fetch; window.fetch=(url,opts)=>{if(url!='/api/research')return originalFetch(url,opts);window.privateRequests.push(JSON.parse(opts.body));return Promise.resolve(new Response("+json.dumps(payload.decode())+",{headers:{'Content-Type':'application/x-ndjson'}}))}")
+click("#back")
+click("button[value=research]")
+check("Names alone produce an interactive private report", "document.querySelector('.reporthead h1')?.textContent==='iPhone 15 vs iPhone 16'",10)
+route(js("location.hash")+"/comparison")
+check("Private report displays cited provider measurements", "document.querySelector('table')?.textContent.includes('22 hours') && !!document.querySelector('table [data-source]')")
+assert js("privateRequests.length===1 && JSON.stringify(privateRequests[0].options.map(o=>o.name))===JSON.stringify(['iPhone 15','iPhone 16']) && privateRequests[0].options.every(o=>!o.url)")
 check("No page errors", "true" if not errors else "false")
 print(f"{len(checks)} browser checks passed.", flush=True)

@@ -57,7 +57,7 @@ export async function research({
   emit({
     stage: 'Checked measurements and conflicts'
   });
-  const highlights = await selectHighlights(sources, ai);
+  const highlights = await selectHighlights(sources, ai, warnings);
   emit({
     stage: 'Prepared report'
   });

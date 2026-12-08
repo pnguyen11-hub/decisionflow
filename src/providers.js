@@ -37,7 +37,7 @@ export async function tavily(job, env) {
   return data.results;
 }
 // AI selects existing statement IDs only. It cannot write or change claims.
-export async function selectHighlights(sources, ai) {
+export async function selectHighlights(sources, ai, warnings=[]) {
   if (!ai || !sources.length) return [];
   const entries = sources.slice(0, 12).map(s => ({
     id: s.id,
@@ -58,7 +58,8 @@ export async function selectHighlights(sources, ai) {
     });
     const ids = JSON.parse(result.response);
     return Array.isArray(ids) ? [...new Set(ids.filter(id => entries.some(s => s.id === id)))].slice(0, 3) : [];
-  } catch {
+  } catch (error) {
+    warnings.push(error instanceof ResearchError ? error.message : 'Workers AI did not return a reading order. The sourced comparison is available.');
     return [];
   }
 }

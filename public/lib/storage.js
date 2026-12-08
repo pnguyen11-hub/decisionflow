@@ -1,4 +1,4 @@
-import {profiles} from './domain.js';
+import {profiles, criteriaFor} from './domain.js';
 import {defaultSettings} from './scoring.js';
 
 const prefix = 'df-report-v1:';
@@ -14,7 +14,7 @@ export function validReport(r) {
   const ids=new Set(r.options.map(o=>o.id));
   if(!r.sources.every(s=>s && ids.has(s.optionId) && /^[su][1-9]\d*$/.test(s.id) &&
       [s.title,s.excerpt,s.category].every(v=>typeof v==='string')))return false;
-  const keys=profiles[r.profile];
+  const keys=criteriaFor(r.profile,r.options.map(o=>o.name));
   return Object.keys(r.rows).length===keys.length && keys.every(k=>r.options.every(o=>{
     const cell=r.rows[k]?.[o.id];
     return cell && (cell.value===null || Number.isFinite(cell.value)) && Array.isArray(cell.claims) &&

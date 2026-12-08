@@ -34,7 +34,7 @@ const tabs = {
 function format(key, value) {
   const unit = metrics[key].unit;
   if (value === null) return 'Unknown';
-  if (key === 'web' || key === 'video') return 'Up to ' + number(value) + ' hours';
+  if (['web','video','playback','streamed','listening'].includes(key)) return 'Up to ' + number(value) + ' hours';
   return unit.startsWith('USD') ? money(value) + unit.slice(3) : number(value) + ' ' + unit;
 }
 const sourceButton = id =>
