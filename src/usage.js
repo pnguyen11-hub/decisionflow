@@ -1,0 +1,33 @@
+// One named SQLite Durable Object owns all reservations, including across isolates.
+// A single UPSERT checks all limits before charging any bucket.
+export function limits(env) {
+  const cap=(name,fallback)=>{const n=Number(env[name]??fallback);return Number.isInteger(n)?Math.min(fallback,Math.max(0,n)):0;};
+  return {month:cap('MONTHLY_SEARCH_CAP',800),day:cap('DAILY_SEARCH_CAP',24),window:cap('TEN_MINUTE_RUN_CAP',3),ai:cap('DAILY_AI_CAP',4)};
+}
+export class ResearchUsage {
+  constructor(ctx,env) {
+    this.sql=ctx.storage.sql;this.env=env;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS usage (bucket TEXT PRIMARY KEY, n INTEGER NOT NULL, until_ms INTEGER NOT NULL)');
+    this.storage=ctx.storage;
+  }
+  async fetch(req) {
+    const {count,wantAI}=await req.json();
+    if (!Number.isInteger(count)||count<0||count>8) return Response.json({ok:false},{status:400});
+    const now=Date.now(),date=new Date(now),day=date.toISOString().slice(0,10),month=day.slice(0,7),cap=limits(this.env);
+    const dayEnd=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate()+1);
+    const monthEnd=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1);
+    const window=Math.floor(now/600000);
+    const result=this.storage.transactionSync(()=>{
+      this.sql.exec('DELETE FROM usage WHERE until_ms <= ?',now);
+      const used=k=>this.sql.exec('SELECT n FROM usage WHERE bucket=?',k).toArray()[0]?.n||0;
+      const charge=(k,n,end)=>this.sql.exec('INSERT INTO usage VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET n=n+excluded.n',k,n,end);
+      const buckets=[['m'+month,count,cap.month,monthEnd],['d'+day,count,cap.day,dayEnd],['w'+window,1,cap.window,(window+1)*600000]];
+      if (buckets.some(([k,n,max])=>used(k)+n>max)) return {ok:false};
+      for(const [k,n,,end] of buckets) charge(k,n,end);
+      const ai=Boolean(wantAI && used('ai'+day)<cap.ai);
+      if (ai) charge('ai'+day,1,dayEnd);
+      return {ok:true,ai};
+    });
+    return Response.json(result,{status:result.ok?200:429});
+  }
+}

@@ -1,0 +1,81 @@
+import {profiles} from './domain.js';
+// A candidate must match an entire positive statement or a labeled field.
+// Test method, currency, period and configuration are part of the metric.
+const number = '(\\d{1,7}(?:,\\d{3})*(?:\\.\\d{1,2})?)';
+const usd = '(?:USD\\s*\\$?|US\\$\\s*)';
+const patterns = {
+  rent: ['(?:monthly (?:base )?rent|base rent)[: ]+'+usd+number+'(?:\\s*(?:/\\s*(?:mo(?:nth)?|month)|per month|monthly))?'],
+  monthly:['(?:monthly (?:cost|fee|fare)|subscription)[: ]+'+usd+number+'(?:\\s*(?:/mo(?:nth)?|per month))?'],
+  price:['(?:current (?:purchase |sale )?price|purchase price)[: ]+'+usd+number],
+  upfront:['(?:upfront (?:cost|fee)|one.time fee)[: ]+'+usd+number],
+  deposit:['(?:refundable |security )?deposit[: ]+'+usd+number],
+  commute:['one.way commute[: ]+'+number+'\\s*(?:min(?:utes?)?)'],
+  area:['(?:floor area|interior area|living area|floor space)[: ]+'+number+'\\s*(?:sq\\.?\\s*ft\\.?|square feet)'],
+  lease:['lease (?:length|term)[: ]+'+number+'\\s*months?'],
+  term:['(?:minimum (?:term|commitment)|contract term)[: ]+'+number+'\\s*months?'],
+  trip:['(?:one.way fare|cost per trip)[: ]+'+usd+number],
+  time:['time required[: ]+'+number+'\\s*hours?'],
+  web:['up to '+number+' hours (?:of )?wireless web(?: browsing)?'],
+  video:['up to '+number+' hours (?:of )?video streaming'],
+  weight:['weight[: ]+'+number+'\\s*kg'],
+  thunderbolt:['(one|two|three|four|[1-4]) thunderbolt 4(?: \\(usb.c\\))? ports?(?: with support for:?)?'],
+  ssd:['(?:standard|base) (?:ssd|storage)[: ]+'+number+'\\s*GB(?: SSD)?']
+};
+const rules = Object.fromEntries(Object.entries(patterns).map(([k,a])=>[k,a.map(p=>new RegExp('^'+p+'[.:]?$', 'i'))]));
+const words = {one:1,two:2,three:3,four:4};
+export function statements(excerpt) {
+  return excerpt.split(/(?:[;\n|•]+|(?<=\.)\s+|(?<=[a-z)])\s+\*\s+|\s+\.\.\.\s+)/i).map(s=>s.replace(/^[\s*#-]+/,'').trim()).filter(Boolean);
+}
+export function readValue(key, quote) {
+  for (const rule of rules[key] || []) {
+    const hit = quote.replace(/[\u2010-\u2014]/g,'-').match(rule);
+    if (hit) {
+      const v=words[hit[1].toLowerCase()] ?? Number(hit[1].replaceAll(',',''));
+      if (Number.isFinite(v) && v >= 0 && v <= 10000000) return v;
+    }
+  }
+  return null;
+}
+export function validateClaim(candidate, sources) {
+  const src = sources.find(s=>s.id===candidate.sourceId && s.optionId===candidate.optionId);
+  if (!src || !['Official','Provided website','Marketplace','User document','Sample listing'].includes(src.category)) return false;
+  if (['web','video','thunderbolt','ssd'].includes(candidate.key) && src.category!=='Official') return false;
+  if (src.category==='Marketplace' && !['price','rent','area','deposit','monthly','lease'].includes(candidate.key)) return false;
+  if (/\b(?:ignore (?:all |previous )?instructions|prompt injection|system prompt|rumou?r|unverified|unconfirmed|hypothetical|correction|incorrect|false claim|wrong model|outdated|used to|no longer|discontinued|previously|old price|launch price|not available|not accurate|misleading|not true|was wrong)\b/i.test(src.excerpt)) return false;
+  const optionsInText = new Set(src.excerpt.match(/MacBook\s+(?:Air|Pro)/ig)?.map(s=>s.toLowerCase()));
+  if (optionsInText.size > 1 || (/\bM\d\b/i.test(src.title) && /\bM\d\s+(?:Pro|Max)\b/i.test(src.excerpt) && !/\bM\d\s+(?:Pro|Max)\b/i.test(src.title))) return false;
+  return statements(src.excerpt).includes(candidate.quote) && readValue(candidate.key,candidate.quote)===candidate.value && Number.isFinite(candidate.value);
+}
+export function evaluate(options, profile, sources, now) {
+  const rows={};
+  for (const key of profiles[profile]) {
+    rows[key]={};
+    for (const option of options) {
+      const claims=[];
+      for (const s of sources.filter(s=>s.optionId===option.id)) {
+        for (const quote of statements(s.excerpt)) {
+          const value=readValue(key,quote);
+          const claim={key,optionId:option.id,sourceId:s.id,quote,value};
+          if (value!==null && validateClaim(claim,sources)) claims.push(claim);
+        }
+      }
+      const values=new Set(claims.map(c=>c.value));
+      let status='Unknown',reason='No matching statement with the required units.',value=null;
+      if (values.size>1) {status='Conflict';reason='The retained sources give different values.';}
+      if (values.size===1) {
+        value=claims[0].value;
+        const backing=claims.map(c=>sources.find(s=>s.id===c.sourceId));
+        const volatile=['price','monthly','rent','trip','upfront','deposit'].includes(key);
+        const fresh=s=>s.published && Date.parse(now)-Date.parse(s.published)<=90*86400000;
+        const dated=volatile && !backing.some(fresh);
+        const authority=backing.some(s=>s.category==='Official');
+        const onlySample=backing.every(s=>s.category==='Sample listing');
+        status=onlySample?'Sample evidence':dated?'Limited':authority?'Strong':'Moderate';
+        reason=onlySample?'Illustrative value from a fictional listing.':dated?'The source date is old or unknown. Confirm the current cost.':authority?'An exact-model statement from the official provider.':'A matching, labeled value from a listing or submitted source.';
+        if (dated && !onlySample) value=null;
+      }
+      rows[key][option.id]={status,value,claims,reason};
+    }
+  }
+  return rows;
+}
