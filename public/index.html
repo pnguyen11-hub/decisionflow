@@ -1,7 +1,103 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>DecisionFlow | Setup</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#192c3b;font:16px/1.6 system-ui,sans-serif}main{max-width:680px;margin:10vh auto;padding:24px}section{background:white;border:1px solid #dce3e9;border-radius:18px;padding:32px}h1{margin:0;font-size:clamp(2rem,6vw,3rem);letter-spacing:-.05em}small{color:#426b70;font-weight:600}footer{margin:18px 0;color:#52616b;font-size:.9rem}
-</style></head>
-<body><main><section><small>BMIS 235 · Deployment test</small><h1>DecisionFlow</h1><p>Compare options using trustworthy sources and your own priorities.</p><p><strong>Setup page.</strong> Live research and comparison tools are not connected yet.</p></section><footer>DecisionFlow · BMIS 235</footer></main></body></html>
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Compare options with sources you can inspect and priorities you control.">
+  <title>DecisionFlow — Research workspace</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+
+<body><a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap nav"><a class="brand" href="#home" aria-label="DecisionFlow home"><span class="brandmark"
+          aria-hidden="true"></span>DecisionFlow</a>
+      <nav aria-label="Main navigation"><a href="#new">Compare</a><a href="#library">Library</a><button class="theme"
+          id="theme" aria-label="Change appearance" title="Change appearance"><span aria-hidden="true">◐</span></button>
+      </nav>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="hero wrap">
+      <div class="herocopy">
+        <p class="eyebrow"><i></i> Decision research</p>
+        <h1>Less uncertainty.<br><em>More clarity.</em></h1>
+        <p class="intro">Explore your options. Discover what matters. Make every decision with greater confidence.</p>
+        <div class="actions"><a class="button primary" href="#new">Start a comparison <span
+              aria-hidden="true">↗</span></a><a class="button secondary" href="#demo">Explore a report <span
+              aria-hidden="true">→</span></a></div>
+      </div>
+      <figure class="study" aria-label="Three layers combine source evidence, personal priorities and a decision report">
+        <div class="artgrid"></div>
+        <div class="stack" aria-hidden="true">
+          <div class="plate bottomplate">
+            <div class="finegrid"></div>
+          </div>
+          <div class="plate midplate">
+            <div class="contours"></div>
+          </div>
+          <div class="plate topplate">
+            <div class="lens"></div>
+            <div class="lens innerlens"></div><b class="crosshair"></b>
+          </div>
+        </div>
+        <div class="legend"><span><i></i>Source evidence</span><span><i></i>Your priorities</span><span><i></i>Decision
+            report</span></div>
+      </figure>
+    </section>
+    <div class="tint">
+      <section class="wrap story">
+        <div class="section-title">
+          <p class="eyebrow">The problem</p>
+          <h2>Where it starts.</h2>
+        </div>
+        <div class="lines">
+          <p><b>The problem</b><span>[Student statement]</span></p>
+          <p><b>How I found it</b><span>[Student evidence]</span></p>
+          <p><b>What fixed looks like</b><span>[Student goal]</span></p>
+        </div>
+      </section>
+    </div>
+    <section class="wrap story">
+      <div class="section-title">
+        <p class="eyebrow">The tools</p>
+        <h2>Make a comparison<br>your own.</h2>
+      </div>
+      <div class="tool-list"><a href="#new">
+          <div>
+            <h3>Research two or more options</h3>
+            <p>Compare what the sources actually support.</p>
+          </div><span>↗</span>
+        </a><a href="#demo/whatif">
+          <div>
+            <h3>Test a different assumption</h3>
+            <p>See how a change in cost affects a sample housing decision.</p>
+          </div><span>↗</span>
+        </a></div>
+    </section>
+    <div class="tint">
+      <section class="wrap story">
+        <div class="section-title">
+          <p class="eyebrow">Field notes</p>
+          <h2>Did it work?</h2>
+        </div>
+        <div class="lines">
+          <p><b>How the solution was used</b><span>[Student account]</span></p>
+          <p><b>Whether it worked</b><span>[Student findings]</span></p>
+          <p><b>What changed after testing</b><span>[Student changes]</span></p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap"><a class="brand small" href="#home"><span class="brandmark"
+          aria-hidden="true"></span>DecisionFlow</a><span>Phu Thanh Nguyen · BMIS 235</span></div>
+  </footer>
+  <p id="announce" class="sr" role="status" aria-live="polite"></p>
+</body>
+
+</html>

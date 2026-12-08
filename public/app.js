@@ -1,0 +1,107 @@
+import {
+  html,
+  main,
+  mount,
+  identity,
+  focusTitle
+} from './ui/view.js';
+import {
+  sample
+} from './lib/demo.js';
+import {
+  defaultSettings
+} from './lib/scoring.js';
+import {
+  saved
+} from './lib/storage.js';
+import {
+  comparison
+} from './ui/compare.js';
+import {
+  library
+} from './ui/history.js';
+import {
+  renderReport
+} from './ui/report.js';
+const home = main.innerHTML;
+let current = null,
+  refreshDraft = null,
+  focusSource = '',
+  previous = '';
+
+function route() {
+  const [page = '', id = '', section = ''] = location.hash.slice(1).split('/');
+  if (page === 'main') {
+    main.focus();
+    return;
+  }
+  const tab = page === 'demo' ? id || 'overview' : section || 'overview';
+  if (page === 'new') {
+    comparison((report, settings) => {
+      current = {
+        report,
+        settings
+      };
+      location.hash = 'report/' + report.id;
+    }, refreshDraft);
+    refreshDraft = null;
+  } else if (page === 'library') {
+    current = null;
+    library();
+  } else if (page === 'demo' || page === 'report') {
+    const base = page === 'demo' ? 'demo' : 'report/' + id;
+    if (page === 'demo' && (!current || previous.split('/')[0] !== 'demo')) {
+      const report = sample();
+      report.id = 'sample-' + crypto.randomUUID();
+      current = {
+        report,
+        settings: defaultSettings(report)
+      };
+    }
+    if (page === 'report' && current?.report.id !== id) {
+      try {
+        current = saved().find(x => x.report.id === id);
+      } catch {
+        current = null;
+      }
+    }
+    if (!current) {
+      identity('Report unavailable');
+      mount(main,
+        html`<div class="wrap page"><h1>Report unavailable.</h1><p>Unsaved reports close when the page reloads. Open a report saved in this browser.</p><a class="button primary" href="#library">Open library</a></div>`
+        );
+    } else renderReport(current.report, current.settings, tab, base, (next, source) => {
+      focusSource = source;
+      const dest = '#' + base + '/' + next;
+      if (location.hash === dest) route();
+      else location.hash = dest;
+    }, r => {
+      refreshDraft = r;
+      location.hash = 'new';
+    });
+  } else {
+    identity('Research workspace');
+    main.innerHTML = home;
+  }
+  if (focusSource) {
+    const el = document.getElementById('source-' + focusSource);
+    focusSource = '';
+    if (el) {
+      el.focus();
+      el.scrollIntoView({
+        block: 'center'
+      });
+    }
+  } else if (previous && (page === 'report' || page === 'demo') && previous.split('/')[0] === page) {
+    main.querySelector('.tabs [aria-current=page]')?.focus({
+      preventScroll: true
+    });
+  } else if (previous || page) focusTitle();
+  previous = location.hash.slice(1) || 'home';
+}
+document.querySelector('.skip').onclick = e => {
+  e.preventDefault();
+  main.focus();
+};
+window.addEventListener('hashchange', route);
+route();

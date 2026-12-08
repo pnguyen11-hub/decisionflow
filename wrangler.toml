@@ -11,3 +11,15 @@ binding = "ASSETS"
 
 [ai]
 binding = "AI"
+
+# One SQLite-backed object reserves the shared free allowance before provider calls.
+[[durable_objects.bindings]]
+name = "RESEARCH_USAGE"
+class_name = "ResearchUsage"
+
+[[migrations]]
+tag = "v1-research-usage"
+new_sqlite_classes = ["ResearchUsage"]
+
+[build]
+command = "node scripts/prepare-assets.js"

@@ -1,6 +1,20 @@
 {
-  "name": "decisionflow", "version": "1.0.0", "private": true, "type": "module",
-  "scripts": {"test": "node --test tests/*.test.js", "build": "node scripts/prepare-assets.js", "dev": "node scripts/dev.js"},
-  "engines": {"node": ">=22.13"},
-  "dependencies": {"pdfjs-dist": "5.6.205", "tesseract.js": "7.0.0", "tesseract.js-core": "7.0.0", "@tesseract.js-data/eng": "1.0.0"}
+  "name": "decisionflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/prepare-assets.js",
+    "dev": "python3 Preview.command --no-open --port 4173"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "pdfjs-dist": "5.6.205",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0",
+    "@tesseract.js-data/eng": "1.0.0"
+  }
 }
