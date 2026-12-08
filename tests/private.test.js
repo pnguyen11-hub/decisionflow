@@ -99,10 +99,16 @@ test('phone measurements keep playback methods and units separate', () => {
   }], 'phone', [src], new Date().toISOString()).grams.o1.value, null);
 });
 test('free gate blocks paid plans, exhausted balances, paygo, and unavailable usage', async () => {
+  assert.equal(await freeSearchBudget(config, 8, async () => Response.json({
+    ...usage, account: { ...usage.account, paygo_limit: null }
+  })), null);
   for (const [field, value] of [
       ['current_plan', 'Bootstrap'],
       ['plan_usage', 999],
       ['paygo_limit', 12],
+      ['paygo_limit', undefined],
+      ['paygo_limit', -1],
+      ['paygo_usage', 'unknown'],
       ['plan_limit', null]
     ]) {
     assert.ok(await freeSearchBudget(config, 8, async () => Response.json({
@@ -119,6 +125,20 @@ test('free gate blocks paid plans, exhausted balances, paygo, and unavailable us
   assert.ok(await freeSearchBudget(config, 8, async () => {
     throw Error('secret provider error');
   }));
+});
+test('Apple phone specs retain grams and the main camera with exact source quotes', () => {
+  const options = [{id: 'o1', name: 'iPhone 16'}];
+  const src = {
+    id: 's1', optionId: 'o1', category: 'Official', title: 'iPhone 16 - Tech Specs',
+    excerpt: 'Weight: 6.00 ounces (170 grams)\n48MP Fusion Main: 26 mm, ƒ/1.6 aperture, sensor-shift stabilization\n12MP Ultra Wide: 13 mm, ƒ/2.2 aperture'
+  };
+  const rows = evaluate(options, 'phone', [src], new Date().toISOString());
+  assert.equal(rows.grams.o1.value, 170);
+  assert.equal(rows.camera.o1.value, 48);
+  assert.equal(rows.camera.o1.claims[0].quote, '48MP Fusion Main: 26 mm');
+  assert.equal(readValue('camera', '48MP Main: 26 mm'), 48);
+  assert.equal(readValue('camera', '12MP Ultra Wide: 13 mm'), null);
+  assert.equal(readValue('grams', 'Shipping weight: 6.00 ounces (170 grams)'), null);
 });
 test('private Worker uses both providers from two names, overrides stale device criteria and persists the budget', async t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'df-qa-'));

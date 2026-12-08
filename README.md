@@ -1,6 +1,6 @@
 # DecisionFlow
 
-A research workspace for comparing two to four options. Start with two names, add public links or review text from a document, then inspect a report and test your priorities. Built by Phu Thanh Nguyen for BMIS 235.
+A research workspace for comparing two to four options. Enter two names to search the web and compare the results. You can also add links or notes and see how your priorities affect the report. Built by Phu Thanh Nguyen for BMIS 235.
 
 ## Try it privately
 

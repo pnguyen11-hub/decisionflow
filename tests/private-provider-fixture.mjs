@@ -5,7 +5,8 @@ globalThis.fetch = async (url, init) => {
       current_plan: 'Researcher',
       plan_usage: 0,
       plan_limit: 1000,
-      paygo_limit: 0
+      paygo_limit: null,
+      paygo_usage: 0
     }
   });
   if (url === 'https://api.tavily.com/search') {

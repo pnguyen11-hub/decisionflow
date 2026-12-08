@@ -6,11 +6,13 @@ The new checks cover two-name web research without links or files, automatic pho
 
 The provider tests use fixtures. A private account run requires the owner to finish the launcher’s secure setup and submit a comparison. A diagnostic receipt is written by the local server after each request.
 
+The research engine also processed excerpts from Apple’s published specs. It read the display size (6.1 inches for both phones), weight (171 g and 170 g), main camera (48 MP for both), video playback (up to 20 and 22 hours) and streamed playback (up to 16 and 18 hours). These checks used the source text directly and consumed no provider credits. [iPhone 15 specs](https://support.apple.com/en-us/111831) · [iPhone 16 specs](https://support.apple.com/en-us/121029)
+
 ## Executed checks
 
 | Area | Result |
 | --- | --- |
-| Node 24.22.3 | 33 automated tests passed. The Worker tests used fake provider responses and a real in-memory SQLite database behind the storage adapter. |
+| Node 24.22.3 | 34 automated tests passed. The Worker tests used fake provider responses and a real in-memory SQLite database behind the storage adapter. |
 | Browser | 42 checks passed in Chromium through Qt WebEngine 6.9.2, serving the project files from a private test origin. |
 | Evidence | Tested two and three options, different decision types, ambiguous and incorrect MacBook editions, an incorrect excerpt model, rejected citations, conflicting values, incompatible units, missing storage and duplicate sources. |
 | Scoring and cost | Tested priority changes, near ties, deal-breakers, budget, high-stakes limits, source-linked personal ratings, missing values, zero weights, and a switch in recommendation as the cost horizon changes. |

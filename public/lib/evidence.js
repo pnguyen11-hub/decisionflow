@@ -11,9 +11,11 @@ const patterns = {
     number+'[- ]inch \\(diagonal\\) (?:all.screen )?(?:OLED|LCD|LED|Super Retina XDR) display'],
   playback: ['video playback[: ]+up to '+number+' hours?'],
   streamed: ['video playback \\(streamed\\)[: ]+up to '+number+' hours?'],
-  grams: ['weight[: ]+'+number+'\\s*(?:g|grams?)(?: \\(\\d+(?:\\.\\d+)? (?:oz|ounces?)\\))?'],
+  grams: ['weight[: ]+'+number+'\\s*(?:g|grams?)(?: \\(\\d+(?:\\.\\d+)? (?:oz|ounces?)\\))?',
+    'weight[: ]+\\d+(?:\\.\\d+)? (?:oz|ounces?) \\('+number+'\\s*(?:g|grams?)\\)'],
   capacity: ['(?:base|standard|starting) (?:internal )?(?:storage|capacity)[: ]+'+number+'\\s*GB'],
-  camera: ['(?:main|primary) (?:rear )?camera[: ]+'+number+'\\s*MP'],
+  camera: ['(?:main|primary) (?:rear )?camera[: ]+'+number+'\\s*MP',
+    number+'\\s*MP (?:Fusion )?Main: \\d+(?:\\.\\d+)? mm'],
   listening: ['listening time (?:with ANC on|with active noise cancellation on)[: ]+(?:up to )?'+number+' hours?'],
   refresh: ['native (?:panel )?refresh rate[: ]+'+number+'\\s*Hz'],
   runtime: ['typical battery life[: ]+'+number+' hours?'],
@@ -45,12 +47,14 @@ const words = {
   four: 4
 };
 export function statements(excerpt) {
-  return excerpt.split(/(?:[;\n|•]+|\s+\*\s+|\s+#{1,4}\s+|(?<=\.)\s+|(?<=[a-z)])\s+\*\s+|\s+\.\.\.\s+)/i).map(s => s
+  // In a camera spec, preserve the lens label and focal length as an exact source quote.
+  const lensAperture = /(?<=\bmm),\s+(?=[ƒf]\/\d+(?:\.\d+)?\s+aperture\b)/i;
+  return excerpt.split(/(?:[;\n|•]+|\s+\*\s+|\s+#{1,4}\s+|(?<=\.)\s+|(?<=[a-z)])\s+\*\s+|\s+\.\.\.\s+)/i).flatMap(s => s.split(lensAperture)).map(s => s
     .replace(/^[\s*#-]+/, '').trim()).filter(Boolean);
 }
 export function readValue(key, quote) {
   for (const rule of rules[key] || []) {
-    const hit = quote.replace(/[\u2010-\u2014]/g, '-').match(rule);
+    const hit = quote.replace(/[\u2010-\u2014]/g, '-').replace(/\s+/g, ' ').match(rule);
     if (hit) {
       const v = words[hit[1].toLowerCase()] ?? Number(hit[1].replaceAll(',', ''));
       if (Number.isFinite(v) && v >= 0 && v <= 10000000) return v;

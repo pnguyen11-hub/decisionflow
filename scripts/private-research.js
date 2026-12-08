@@ -49,8 +49,10 @@ export async function freeSearchBudget(config, count, call = fetch) {
       key
     } = await response.json();
     const numeric = n => Number.isSafeInteger(n) && n >= 0;
+    const noOverage = value => value === 0 || value === null;
     if (!['researcher', 'free'].includes(String(account?.current_plan).toLowerCase()) ||
-      !numeric(account.plan_usage) || !numeric(account.plan_limit) || account.paygo_limit > 0 || account.paygo_usage > 0)
+      !numeric(account.plan_usage) || !numeric(account.plan_limit) ||
+      !noOverage(account.paygo_limit) || !noOverage(account.paygo_usage))
       return problem('Live research paused because the free Tavily allowance could not be confirmed.', 503);
     if (account.plan_limit - account.plan_usage < count ||
       (numeric(key?.limit) && numeric(key?.usage) && key.limit - key.usage < count))
