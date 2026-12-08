@@ -1,9 +1,25 @@
+import {profiles} from './domain.js';
+import {defaultSettings} from './scoring.js';
+
 const prefix = 'df-report-v1:';
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 export function validReport(r) {
-  return r?.version === 1 && typeof r.id === 'string' && /^[\w-]{1,80}$/.test(r.id) && typeof r.title === 'string' && Array
-    .isArray(r.options) && r.options.length >= 2 && r.options.length <= 4 && r.options.every(o => typeof o?.name ===
-      'string' && typeof o?.id === 'string') && r.rows && Array.isArray(r.sources) && ['live', 'demo', 'documents']
-    .includes(r.mode);
+  if (r?.version!==1 || !/^[\w-]{1,80}$/.test(r.id||'') || typeof r.title!=='string' ||
+      !Object.hasOwn(profiles,r.profile) || !Number.isFinite(Date.parse(r.date)) ||
+      !['live','demo','documents'].includes(r.mode)) return false;
+  if (!Array.isArray(r.options) || r.options.length<2 || r.options.length>4 ||
+      !r.options.every(o=>typeof o?.name==='string' && /^o[1-4]$/.test(o.id)) ||
+      new Set(r.options.map(o=>o.id)).size!==r.options.length) return false;
+  if (!Array.isArray(r.warnings) || !Array.isArray(r.sources) || !object(r.rows)) return false;
+  const ids=new Set(r.options.map(o=>o.id));
+  if(!r.sources.every(s=>s && ids.has(s.optionId) && /^[su][1-9]\d*$/.test(s.id) &&
+      [s.title,s.excerpt,s.category].every(v=>typeof v==='string')))return false;
+  const keys=profiles[r.profile];
+  return Object.keys(r.rows).length===keys.length && keys.every(k=>r.options.every(o=>{
+    const cell=r.rows[k]?.[o.id];
+    return cell && (cell.value===null || Number.isFinite(cell.value)) && Array.isArray(cell.claims) &&
+      cell.claims.every(c=>r.sources.some(src=>src.id===c.sourceId&&src.optionId===o.id));
+  }));
 }
 export function saved(store = localStorage) {
   const items = [];
@@ -12,7 +28,13 @@ export function saved(store = localStorage) {
     if (!key?.startsWith(prefix)) continue;
     try {
       const x = JSON.parse(store.getItem(key));
-      if (validReport(x.report) && x.settings) items.push(x);
+      if (!validReport(x.report) || !object(x.settings)) continue;
+      const defaults=defaultSettings(x.report);
+      const settings={...defaults,...x.settings};
+      for(const k of ['weights','ratings','checks','adjustments','extraMonthly','extraUpfront','comparable']){
+        if(!object(settings[k]))settings[k]=defaults[k];
+      }
+      items.push({...x,settings});
     } catch {}
   }
   return items.sort((a, b) => String(b.updated).localeCompare(String(a.updated)));

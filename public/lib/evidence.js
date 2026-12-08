@@ -98,11 +98,13 @@ export function evaluate(options, profile, sources, now) {
         const volatile = ['price', 'monthly', 'rent', 'trip', 'upfront', 'deposit'].includes(key);
         const fresh = s => s.published && Date.parse(now) - Date.parse(s.published) <= 90 * 86400000;
         const dated = volatile && !backing.some(fresh);
+        const submitted = backing.every(s => s.category === 'User document');
         const authority = backing.some(s => s.category === 'Official');
         const onlySample = backing.every(s => s.category === 'Sample listing');
-        status = onlySample ? 'Sample evidence' : dated ? 'Limited' : authority ? 'Strong' : 'Moderate';
+        status = onlySample ? 'Sample evidence' : (dated || submitted) ? 'Limited' : authority ? 'Strong' : 'Moderate';
         reason = onlySample ? 'Illustrative value from a fictional listing.' : dated ?
-          'The source date is old or unknown. Confirm the current cost.' : authority ?
+          'The source date is old or unknown. Confirm the current cost.' : submitted ?
+          'This is a user-reviewed entry. Its publisher has not been independently confirmed.' : authority ?
           'An exact-model statement from the official provider.' :
           'A matching, labeled value from a listing or submitted source.';
         if (dated && !onlySample) value = null;

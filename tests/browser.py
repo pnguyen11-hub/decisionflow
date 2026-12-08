@@ -333,5 +333,11 @@ js(
     """window.ocrResult='pending';(async()=>{let c=document.createElement('canvas');c.width=800;c.height=140;let x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,800,140);x.font='44px Arial';x.fillStyle='black';x.fillText('Monthly rent USD 1200',25,85);const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));const {extract}=await import(new URL('/lib/files.js',location.href).href);ocrResult=(await extract(new File([blob],'listing.png',{type:'image/png'}))).text;})().catch(e=>ocrResult=e.message)"""
 )
 check("Client-side English image recognition", "window.ocrResult?.includes('1200')", 30)
+route("new")
+js("""document.querySelectorAll('fieldset[data-index]').forEach((f,i)=>{f.elements.name.value=['Elm Apartment','Oak Apartment'][i];f.elements.notes.value='Floor area: 400 sq ft; <img src=x onerror=window.unsafeRendered=1>';});document.querySelector('form').requestSubmit()""")
+click("[value=documents]")
+click("#run")
+route(js("location.hash")+"/evidence")
+check("Source markup is displayed as text", "document.querySelector('.source blockquote')?.textContent.includes('<img') && !document.querySelector('.source img') && !window.unsafeRendered")
 check("No page errors", "true" if not errors else "false")
 print(f"{len(checks)} browser checks passed.", flush=True)

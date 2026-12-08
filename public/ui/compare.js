@@ -153,6 +153,13 @@ export function comparison(onReport, old) {
       draft.sensitive = els.sensitive.checked;
       for (const k of ['context', 'requirements', 'budget', 'profile']) draft[k] = els[k].value;
     }
+    const localPreview = ['localhost', '127.0.0.1'].includes(location.hostname) &&
+      new URLSearchParams(location.search).get('preview') === 'local';
+    if (localPreview) {
+      form.querySelector('[value=live]').disabled=true;
+      form.querySelector('[value=live]').parentElement.append(' · available on the hosted Worker');
+      els.method.value='documents';
+    }
     let cached;
 
     function criteria() {
@@ -169,7 +176,7 @@ export function comparison(onReport, old) {
         reuse.querySelector('span').textContent = 'Reuse saved web sources from ' + cached.date.slice(0, 10) +
           ' · no credits';
         els.method.value = 'reuse';
-      } else if (els.method.value === 'reuse') els.method.value = 'live';
+      } else if (els.method.value === 'reuse') els.method.value = localPreview ? 'documents' : 'live';
       form.querySelector('#codebox').hidden = els.method.value !== 'live';
       main.querySelector('#criteria').textContent = 'Suggested criteria · ' + profiles[draft.profile].map(k => metrics[k]
         .label).join(', ');
@@ -246,6 +253,7 @@ export function comparison(onReport, old) {
       } finally {
         pending = false;
         for (const el of form.elements) el.disabled = false;
+          if(localPreview)form.querySelector('[value=live]').disabled=true;
         const back = main.querySelector('#back');
         if (back) back.disabled = false;
       }

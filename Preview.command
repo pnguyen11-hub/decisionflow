@@ -38,10 +38,10 @@ class Preview(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-open", action="store_true")
-    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--port", type=int, default=4173)
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Preview, directory=ROOT)) as server:
-        address = f"http://127.0.0.1:{server.server_port}/"
+        address = f"http://127.0.0.1:{server.server_port}/?preview=local"
         print(f"DecisionFlow is open at {address}\nPress Control-C to close.", flush=True)
         if not args.no_open:
             webbrowser.open(address)
