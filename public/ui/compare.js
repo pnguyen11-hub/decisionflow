@@ -1,3 +1,4 @@
+import { allowanceView } from './allowance.js';
 import {
   html,
   mount,
@@ -29,6 +30,7 @@ import {
 import {
   defaultSettings
 } from '../lib/scoring.js';
+const allowanceBox = html`<details class="preferences"><summary>Private testing allowance</summary><button class="quiet" type="button" data-check-allowance>Check remaining allowance</button><div data-allowance role="status"></div></details>`;
 const empty = () => ({
   name: '',
   url: '',
@@ -67,11 +69,33 @@ export function comparison(onReport, old) {
   const preamble = (step, title, copy) =>
     html`<p class="eyebrow">Comparison workspace · ${step} of 2</p><h1>${title}</h1><p class="lede">${copy}</p>`;
 
+  function wireAllowance() {
+    const button = main.querySelector('[data-check-allowance]');
+    if (!button) return;
+    const out = main.querySelector('[data-allowance]');
+    button.onclick = async () => {
+      button.disabled = true;
+      out.textContent = 'Checking the free allowance…';
+      try {
+        const response = await fetch('/api/research', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({action: 'allowance'})
+        });
+        const data = await response.json();
+        if (data.allowance) mount(out, html`${data.error || ''}${allowanceView(data.allowance)}`);
+        else out.textContent = data.error || 'Could not read the testing allowance.';
+      } catch {
+        out.textContent = 'Could not read the testing allowance. Reopen Preview.command and try again.';
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
   function first() {
     identity('Start a comparison');
     mount(main,
-      html`<div class="wrap narrow page">${preamble(1,'What are your options?','Enter two names. DecisionFlow will look up both options and link the evidence it finds.')}<form id="options"><div class="optionlist">${draft.options.map((o,i)=>html`<fieldset class="optionbox" data-index="${i}"><legend>Option ${String.fromCharCode(65+i)}</legend>${draft.options.length>2?html`<button class="quiet remove" type="button" data-remove="${i}">Remove</button>`:''}<label>Name or website<input name="name" maxlength="1800" value="${o.name}" placeholder="${i===0?'e.g. MacBook Air 13-inch M4':'e.g. MacBook Pro 14-inch M4'}"></label><details ${o.url||o.notes?'open':''}><summary>Optional sources · link, screenshot, or PDF</summary><label>Public website<input name="url" type="url" value="${o.url}" placeholder="https://"></label><label>Document or screenshot<input name="file" type="file" accept="application/pdf,image/png,image/jpeg"></label><small>English PNG or JPEG, or a text PDF. Up to 5 MB. Files are read in your browser.</small><label>Review or enter source text<textarea name="notes" rows="3" maxlength="2400" placeholder="Check the option, units and figures before continuing.">${o.notes}</textarea></label><label>Source date, if shown<input type="date" name="published" max="${new Date().toISOString().slice(0,10)}" value="${o.published}"></label><small role="status" class="filemsg">${o.filename}</small></details></fieldset>`)}</div><div class="actions spread">${draft.options.length<4?html`<button class="quiet" id="add" type="button">＋ Add option</button>`:''}<button class="button primary" value="research">${privateState==='connected'?'Research these options →':'Continue →'}</button>${privateState==='connected'?html`<button class="quiet" type="submit" value="review">Review criteria and preferences</button>`:''}</div><p class="error" role="alert"></p></form></div>`
+      html`<div class="wrap narrow page">${preamble(1,'What are your options?','Enter two names. DecisionFlow will look up both options and link the evidence it finds.')}<form id="options"><div class="optionlist">${draft.options.map((o,i)=>html`<fieldset class="optionbox" data-index="${i}"><legend>Option ${String.fromCharCode(65+i)}</legend>${draft.options.length>2?html`<button class="quiet remove" type="button" data-remove="${i}">Remove</button>`:''}<label>Name or website<input name="name" maxlength="1800" value="${o.name}" placeholder="${i===0?'e.g. MacBook Air 13-inch M4':'e.g. MacBook Pro 14-inch M4'}"></label><details ${o.url||o.notes?'open':''}><summary>Optional sources · link, screenshot, or PDF</summary><label>Public website<input name="url" type="url" value="${o.url}" placeholder="https://"></label><label>Document or screenshot<input name="file" type="file" accept="application/pdf,image/png,image/jpeg"></label><small>English PNG or JPEG, or a text PDF. Up to 5 MB. Files are read in your browser.</small><label>Review or enter source text<textarea name="notes" rows="3" maxlength="2400" placeholder="Check the option, units and figures before continuing.">${o.notes}</textarea></label><label>Source date, if shown<input type="date" name="published" max="${new Date().toISOString().slice(0,10)}" value="${o.published}"></label><small role="status" class="filemsg">${o.filename}</small></details></fieldset>`)}</div><div class="actions spread">${draft.options.length<4?html`<button class="quiet" id="add" type="button">＋ Add option</button>`:''}<button class="button primary" value="research">${privateState==='connected'?'Research these options →':'Continue →'}</button>${privateState==='connected'?html`<button class="quiet" type="submit" value="review">Review criteria and preferences</button>`:''}</div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
       );
+    wireAllowance();
     const form = main.querySelector('form');
 
     function sync() {
@@ -152,8 +176,9 @@ export function comparison(onReport, old) {
   function second() {
     identity('Set your priorities');
     mount(main,
-      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Review the options and choose how to research them. Personal details stay in this browser.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, goals or preferences<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers or requirements<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details><fieldset class="modebox"><legend>Research method</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names and public website hints. Workers AI may select relevant excerpts. Your files, budget and personal notes stay here.</p><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Use only my reviewed notes</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset><button class="button primary" id="run">Research these options →</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form></div>`
+      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Review the options and choose how to research them. Personal details stay in this browser.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, goals or preferences<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers or requirements<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details><fieldset class="modebox"><legend>Research method</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names and public website hints. Workers AI may select relevant excerpts. Your files, budget and personal notes stay here.</p><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Use only my reviewed notes</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset><button class="button primary" id="run">Research these options →</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
       );
+    wireAllowance();
     const form = main.querySelector('form'),
       els = form.elements,
       progress = form.querySelector('#progress');
@@ -251,6 +276,13 @@ export function comparison(onReport, old) {
         if (form.isConnected) onReport(report, settings);
       } catch (err) {
         error.textContent = err.message;
+        if (err.allowance) {
+          const out = main.querySelector('[data-allowance]');
+          if (out) {
+            out.closest('details').open = true;
+            mount(out, allowanceView(err.allowance));
+          }
+        }
         progress.textContent = '';
       } finally {
         pending = false;

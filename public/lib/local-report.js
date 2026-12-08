@@ -49,11 +49,13 @@ export function localReport(options, profile, draft) {
 }
 export async function readStream(response, progress) {
   if (!response.ok) {
-    let message = 'Research could not start.';
+    const error = Error('Research could not start.');
     try {
-      message = (await response.json()).error || message;
+      const data = await response.json();
+      error.message = data.error || error.message;
+      error.allowance = data.allowance;
     } catch {}
-    throw Error(message);
+    throw error;
   }
   const reader = response.body.getReader(),
     decoder = new TextDecoder();
@@ -72,7 +74,7 @@ export async function readStream(response, progress) {
     for (const line of lines.filter(Boolean)) {
       const ev = JSON.parse(line);
       if (ev.kind === 'progress') progress(ev);
-      if (ev.kind === 'error') throw Error(ev.message);
+      if (ev.kind === 'error') throw Object.assign(Error(ev.message), { allowance: ev.allowance });
       if (ev.kind === 'report') report = ev.report;
     }
     if (done) break;

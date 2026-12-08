@@ -62,7 +62,7 @@ async function input(request) {
     throw Error('The request could not be read.');
   }
 }
-export function createWorker(provider = tavily) {
+export function createWorker(provider = tavily, { getAllowance, reportReady } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -110,11 +110,12 @@ export function createWorker(provider = tavily) {
               wantAI: Boolean(env.AI)
             })
           });
-          if (res.status === 429) return json({
-            error: 'The shared research limit was reached. Reopen a saved report or try again later.'
-          }, 429);
-          if (!res.ok) throw Error();
           const reservation = await res.json();
+          if (!res.ok) {
+            if ([429, 503].includes(res.status) && typeof reservation.error === 'string')
+              return json(reservation, res.status);
+            throw Error();
+          }
           if (reservation.ok !== true) throw Error();
           ai = reservation.ai === true;
         } catch {
@@ -138,6 +139,8 @@ export function createWorker(provider = tavily) {
                 ...event
               })
             });
+            if (getAllowance) report.allowance = await getAllowance();
+            reportReady?.(report);
             send({
               kind: 'report',
               report
@@ -145,6 +148,7 @@ export function createWorker(provider = tavily) {
           } catch (e) {
             send({
               kind: 'error',
+              ...(getAllowance && { allowance: await getAllowance() }),
               message: e instanceof ResearchError ? e.message :
                 'The comparison could not finish. Try again later.'
             });

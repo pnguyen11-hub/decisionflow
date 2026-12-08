@@ -11,7 +11,7 @@ import {
   searchPlan
 } from './sources.js';
 import {
-  selectHighlights
+  selectHighlights, ResearchError
 } from './providers.js';
 export async function research({
   options,
@@ -37,7 +37,7 @@ export async function research({
     } catch (e) {
       if (!sources.length) throw e;
       if (e.status === 429) {
-        warnings.push('The provider allowance was reached. Previously retrieved evidence is shown.');
+        warnings.push((e instanceof ResearchError ? e.message : 'A research limit was reached.') + ' Previously retrieved evidence is shown.');
         break;
       }
       warnings.push('A search for ' + job.option.name + ' was unavailable. Results are partial.');

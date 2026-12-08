@@ -48,9 +48,14 @@ export class ResearchUsage {
         ['d' + day, count, cap.day, dayEnd],
         ['w' + window, 1, cap.window, (window + 1) * 600000]
       ];
-      if (buckets.some(([k, n, max]) => used(k) + n > max)) return {
-        ok: false
-      };
+      const names = ['Monthly searches', 'Daily searches', 'Comparison starts per 10 minutes'];
+      const reasons = [];
+      for (const [index, [key, need, limit, end]] of buckets.entries()) {
+        const left = Math.max(0, limit - used(key));
+        if (need > left) reasons.push(names[index] + ': ' + left + ' of ' + limit + ' left. This request needs ' +
+          need + '. Resets at ' + new Date(end).toISOString().replace('T', ' ').replace('.000Z', ' UTC') + '.');
+      }
+      if (reasons.length) return { ok: false, error: reasons.join(' ') };
       for (const [k, n, , end] of buckets) charge(k, n, end);
       const ai = Boolean(wantAI && used('ai' + day) < cap.ai);
       if (ai) charge('ai' + day, 1, dayEnd);

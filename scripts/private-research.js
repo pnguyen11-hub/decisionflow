@@ -5,9 +5,6 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import {
-  DatabaseSync
-} from 'node:sqlite';
-import {
   randomUUID
 } from 'node:crypto';
 import {
@@ -16,22 +13,20 @@ import {
 import {
   createWorker
 } from '../src/worker.js';
-import {
-  ResearchUsage
-} from '../src/usage.js';
+import { PrivateUsage, limitMessage } from './private-usage.js';
 import {
   tavily,
   ResearchError
 } from '../src/providers.js';
 
 const modelName = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
-const problem = (message, status) => Response.json({
-  error: message
+const problem = (message, status, details = {}) => Response.json({
+  error: message, ...details
 }, {
   status
 });
 
-export async function freeSearchBudget(config, count, call = fetch) {
+export async function freeSearchBudget(config, count, call = fetch, snapshot = {}) {
   let response;
   try {
     response = await call('https://api.tavily.com/usage', {
@@ -54,38 +49,24 @@ export async function freeSearchBudget(config, count, call = fetch) {
       !numeric(account.plan_usage) || !numeric(account.plan_limit) ||
       !noOverage(account.paygo_limit) || !noOverage(account.paygo_usage))
       return problem('Live research paused because the free Tavily allowance could not be confirmed.', 503);
-    if (account.plan_limit - account.plan_usage < count ||
-      (numeric(key?.limit) && numeric(key?.usage) && key.limit - key.usage < count))
-      return problem('This search would exceed the remaining free Tavily credits.', 429);
+    if (key?.limit != null && (!numeric(key.limit) || !numeric(key.usage)))
+      return problem('The Tavily key allowance could not be confirmed. No search was started.', 503);
+    snapshot.tavily = {
+      label: 'Tavily account credits', limit: account.plan_limit,
+      remaining: Math.max(0, account.plan_limit - account.plan_usage), checkedAt: new Date().toISOString()
+    };
+    delete snapshot.tavilyKey;
+    if (key?.limit != null) snapshot.tavilyKey = {
+      label: 'Tavily key credits', limit: key.limit, remaining: Math.max(0, key.limit - key.usage),
+      checkedAt: snapshot.tavily.checkedAt
+    };
+    const short = [snapshot.tavily, snapshot.tavilyKey].find(item => item && item.remaining < count);
+    if (short) return problem(short.label + ': ' + short.remaining + ' of ' + short.limit +
+      ' left. This request needs ' + count + '. Tavily resets monthly on the first day.', 429, { allowance: snapshot });
     return null;
   } catch {
     return problem('Could not check the free Tavily allowance. No search was started.', 503);
   }
-}
-
-function sqliteStorage(db) {
-  return {
-    sql: {
-      exec(query, ...args) {
-        const statement = db.prepare(query);
-        if (query.startsWith('SELECT')) return {
-          toArray: () => statement.all(...args)
-        };
-        statement.run(...args);
-      }
-    },
-    transactionSync(fn) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const result = fn();
-        db.exec('COMMIT');
-        return result;
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    }
-  };
 }
 
 export async function privateResearch(body, config, {
@@ -99,18 +80,18 @@ export async function privateResearch(body, config, {
   if (config.DECISIONFLOW_FREE_ONLY !== '1' || !config.TAVILY_API_KEY ||
     !/^[a-f0-9]{32}$/i.test(config.CLOUDFLARE_ACCOUNT_ID || '') || !config.CLOUDFLARE_AI_TOKEN)
     return problem('Connect Tavily and Workers AI in Preview.command to start private web research.', 503);
-  const localCode = randomUUID(),
-    db = new DatabaseSync(config.DECISIONFLOW_USAGE_DB);
-  db.exec('PRAGMA busy_timeout=4000');
-  const ledger = new ResearchUsage({
-    storage: sqliteStorage(db)
-  }, {
-    MONTHLY_SEARCH_CAP: 120,
-    DAILY_SEARCH_CAP: 16,
-    TEN_MINUTE_RUN_CAP: 2,
-    DAILY_AI_CAP: 2
-  });
-  let planError;
+  const ledger = new PrivateUsage(config.DECISIONFLOW_USAGE_DB);
+  const localCode = randomUUID();
+  const providerSnapshot = {};
+  const getAllowance = () => ({ ...ledger.change().allowance, ...providerSnapshot });
+  let payload;
+  try { payload = JSON.parse(body); } catch {}
+  if (payload?.action === 'allowance' && Object.keys(payload).length === 1) {
+    stats.statusOnly = true;
+    const failed = await freeSearchBudget(config, 0, call, providerSnapshot);
+    if (failed) return problem((await failed.json()).error, failed.status, { allowance: getAllowance() });
+    return Response.json({ allowance: getAllowance() });
+  }
   const env = {
     TAVILY_API_KEY: config.TAVILY_API_KEY,
     DECISIONFLOW_ACCESS_CODE: localCode,
@@ -118,21 +99,28 @@ export async function privateResearch(body, config, {
       idFromName: name => name,
       get: () => ({
         async fetch(url, init) {
-          const {
-            count
-          } = JSON.parse(init.body);
-          const failed = await freeSearchBudget(config, count, call);
+          const { count } = JSON.parse(init.body);
+          const failed = await freeSearchBudget(config, count, call, providerSnapshot);
           if (failed) {
-            planError = failed;
-            return failed;
+            return problem((await failed.json()).error, failed.status, { allowance: getAllowance() });
           }
-          return ledger.fetch(new Request(url, init));
+          const needed = { month: count, day: count, window: 1 };
+          const start = ledger.change(needed, { window: 1 });
+          if (start.blocked.length) {
+            stats.blockedBy = start.blocked;
+            return problem(limitMessage(start, needed), 429, {
+              allowance: { ...start.allowance, ...providerSnapshot }, blockedBy: start.blocked
+            });
+          }
+          return Response.json({ ok: true, ai: true });
         }
       })
     },
     AI: {
       async run(model, input) {
         if (model !== modelName) throw Error('Unsupported model');
+        const ai = ledger.change({ ai: 1 }, { ai: 1 });
+        if (ai.blocked.length) throw new ResearchError(limitMessage(ai, { ai: 1 }), 429);
         const reply = await call('https://api.cloudflare.com/client/v4/accounts/' + config.CLOUDFLARE_ACCOUNT_ID + '/ai/run/' + model, {
           method: 'POST',
           redirect: 'error',
@@ -143,6 +131,7 @@ export async function privateResearch(body, config, {
           },
           body: JSON.stringify(input)
         });
+        if ([400, 401, 403, 404, 422, 429].includes(reply.status)) ledger.refund(ai.charged);
         if (reply.status === 401 || reply.status === 403) throw new ResearchError('Workers AI rejected the local connection. Check the account ID and inference token in Preview.command --setup.', 503);
         if (reply.status === 429) throw new ResearchError('Workers AI reached its limit. The sourced comparison is available.', 429);
         if (!reply.ok) throw Error('AI unavailable');
@@ -153,24 +142,34 @@ export async function privateResearch(body, config, {
       }
     }
   };
-  // The ledger is used before research begins. The stream never references the database.
-  try {
-    const response = await createWorker(async (job, env) => {
+  const worker = createWorker(async (job, env) => {
+    const needed = { month: 1, day: 1 };
+    const searchCharge = ledger.change(needed, needed);
+    if (searchCharge.blocked.length) throw new ResearchError(limitMessage(searchCharge, needed), 429);
+    try {
       const results = await search(job, env);
       stats.searches++;
       return results;
-    }).fetch(new Request('http://127.0.0.1/api/research', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + localCode,
-        'Content-Type': 'application/json'
-      },
-      body
-    }), env);
-    return planError || response;
-  } finally {
-    db.close();
-  }
+    } catch (error) {
+      if (error.rejectedBeforeSearch === true) ledger.refund(searchCharge.charged);
+      throw error;
+    }
+  }, {
+    async getAllowance() {
+      if (stats.searches) await freeSearchBudget(config, 0, call, providerSnapshot);
+      try { return getAllowance(); } catch { return { ...providerSnapshot }; }
+    },
+    reportReady(report) {
+      stats.reportComplete = true;
+      stats.sources = report.sources.length;
+      stats.matchedOptions = new Set(report.sources.map(s => s.optionId)).size;
+    }
+  });
+  return worker.fetch(new Request('http://127.0.0.1/api/research', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + localCode, 'Content-Type': 'application/json' },
+    body
+  }), env);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -193,7 +192,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }) + '\n');
     for await (const chunk of response.body) process.stdout.write(chunk);
     // Local connection receipt contains no queries, document text or account identifiers.
-    if (process.env.DECISIONFLOW_USAGE_DB) {
+    if (!stats.statusOnly && process.env.DECISIONFLOW_USAGE_DB) {
       const file = path.join(path.dirname(process.env.DECISIONFLOW_USAGE_DB), 'last-run.json');
       const temp = file + '.' + randomUUID();
       writeFileSync(temp, JSON.stringify({

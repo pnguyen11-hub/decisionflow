@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { PrivateUsage, privateCaps } from '../scripts/private-usage.js';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
@@ -185,16 +187,22 @@ test('private Worker uses both providers from two names, overrides stale device 
     call,
     search
   });
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 6; i++) {
     const report = await readStream(await run(), () => {});
     assert.equal(report.profile, 'phone');
     assert.equal(report.rows.grams.o1.value, 171);
     assert.deepEqual(report.highlights, ['s1']);
+    assert.equal(report.allowance.day.remaining, privateCaps.day - (i + 1) * 8);
     assert.doesNotMatch(JSON.stringify(report), /mock-tavily|mock-cf|Thunderbolt/);
   }
-  assert.equal((await run()).status, 429);
-  assert.equal(searches, 16);
-  assert.equal(ai, 2);
+  const blocked = await run();
+  assert.equal(blocked.status, 429);
+  const detail = await blocked.json();
+  assert.deepEqual(detail.blockedBy, ['window']);
+  assert.equal(detail.allowance.tavily.remaining, 988);
+  assert.match(detail.error, /0 of 6 left.*Resets at/);
+  assert.equal(searches, 48);
+  assert.equal(ai, 6);
 });
 test('unconfigured private preview does not call either provider', async () => {
   const response = await privateResearch('{}', {}, {
@@ -202,4 +210,72 @@ test('unconfigured private preview does not call either provider', async () => {
     search: () => assert.fail()
   });
   assert.equal(response.status, 503);
+});
+
+function privateTestEnv(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'df-usage-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return { ...config, DECISIONFLOW_USAGE_DB: path.join(dir, 'usage.sqlite') };
+}
+test('preserves legacy counters, admits the formerly blocked day and resets each precise UTC period', t => {
+  const env = privateTestEnv(t);
+  let now = Date.parse('2026-12-08T19:43:19Z');
+  const ledger = new PrivateUsage(env.DECISIONFLOW_USAGE_DB, () => now);
+  const db = new DatabaseSync(env.DECISIONFLOW_USAGE_DB);
+  db.exec('CREATE TABLE usage (bucket TEXT PRIMARY KEY, n INTEGER NOT NULL, until_ms INTEGER NOT NULL)');
+  const insert = db.prepare('INSERT INTO usage VALUES(?,?,?)');
+  insert.run('d2026-12-08', 16, Date.parse('2026-12-09T00:00:00Z'));
+  insert.run('m2026-12', 16, Date.parse('2027-01-01T00:00:00Z'));
+  db.close();
+  const needed = { day: 8, month: 8, window: 1 };
+  const start = ledger.change(needed, {window: 1});
+  assert.deepEqual(start.blocked, []);
+  assert.equal(start.allowance.day.remaining, 104);
+  const old = ledger.change({day: 1, month: 1}, {day: 1, month: 1});
+  now = Date.parse('2026-12-09T00:00:00Z');
+  ledger.change({day: 1, month: 1}, {day: 1, month: 1});
+  ledger.refund(old.charged);
+  const info = ledger.change().allowance;
+  assert.equal(info.day.remaining, 119);
+  assert.equal(info.month.remaining, 783);
+  assert.equal(info.day.resetAt, '2026-12-10T00:00:00.000Z');
+  now = Date.parse('2027-01-01T00:00:00Z');
+  assert.equal(ledger.change().allowance.month.remaining, 800);
+});
+test('rejected, unknown and unattempted private calls are accounted separately', async t => {
+  const env = privateTestEnv(t);
+  const ledger = new PrivateUsage(env.DECISIONFLOW_USAGE_DB);
+  const optionsJSON = JSON.stringify({options});
+  const before = ledger.change().allowance;
+  const bad = () => Response.json({...usage, account:{...usage.account, plan_usage:999}});
+  const denied = await privateResearch(optionsJSON, env, { call:bad, search:()=>assert.fail() });
+  assert.equal(denied.status, 429);
+  assert.equal((await denied.json()).allowance.tavily.remaining, 1);
+  assert.equal(ledger.change().allowance.window.remaining, before.window.remaining);
+  const call = async () => Response.json(usage);
+  for (const rejected of [true, false]) {
+    const search = async () => { throw Object.assign(Error('fixture'), { rejectedBeforeSearch:rejected }); };
+    const resp = await privateResearch(optionsJSON, env, { call, search });
+    await assert.rejects(readStream(resp, () => {}), error =>
+      error.allowance.day.remaining === before.day.remaining - (rejected ? 0 : 1));
+  }
+  const info = ledger.change().allowance;
+  assert.equal(info.window.remaining, before.window.remaining - 2);
+  assert.equal(info.ai.remaining, before.ai.remaining);
+  assert.equal(info.month.remaining, before.month.remaining - 1);
+});
+
+test('a partial report spends only the successful searches and returns a rejected AI call', async t => {
+  const env = privateTestEnv(t);
+  let count = 0;
+  const call = async url => url.endsWith('/usage') ? Response.json(usage) : new Response('', {status: 403});
+  const search = async ({option}) => {
+    if (count++ === 1) throw Object.assign(Error('rejected'), {rejectedBeforeSearch: true});
+    return [{title: option.name, url:'https://apple.com/iphone', content:'Weight: 171 grams.'}];
+  };
+  const report = await readStream(await privateResearch(JSON.stringify({options}), env, {call, search}), () => {});
+  assert.equal(report.sources.length, 1);
+  assert.match(report.warnings.join(' '), /partial/);
+  assert.equal(report.allowance.day.remaining, 119);
+  assert.equal(report.allowance.ai.remaining, 16);
 });

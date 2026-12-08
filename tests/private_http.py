@@ -111,9 +111,24 @@ class PrivateHTTP(unittest.TestCase):
             self.assertEqual(self.post(changes)[0], 403)
         self.assertEqual(self.post({"Content-Length": "4097"})[0], 413)
         self.assertEqual(self.post({"Content-Type": "text/plain"})[0], 415)
-        self.assertEqual(self.post()[0], 200)
-        self.assertEqual(self.post()[0], 200)
-        self.assertEqual(self.post()[0], 429)
+        for _ in range(6):
+            self.assertEqual(self.post()[0], 200)
+        status, _, body = self.post()
+        self.assertEqual(status, 429)
+        self.assertEqual(json.loads(body)["blockedBy"], ["window"])
+
+    def test_allowance_is_private_and_does_not_start_research(self):
+        check = b'{"action":"allowance"}'
+        for change in [{"Cookie": ""}, {"Host": "example.com"}, {"Origin": "https://example.com"}]:
+            self.assertEqual(self.post(change, check)[0], 403)
+        for _ in range(2):
+            status, _, body = self.post(body=check)
+            self.assertEqual(status, 200)
+            info = json.loads(body)["allowance"]
+            self.assertEqual(info["day"]["remaining"], 120)
+            self.assertEqual(info["window"]["remaining"], 6)
+            self.assertEqual(info["tavily"]["remaining"], 1000)
+        self.assertFalse((Path(self.tmp.name) / "last-run.json").exists())
 
     def test_missing_connection(self):
         self.server.config = {}

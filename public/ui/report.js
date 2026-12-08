@@ -1,3 +1,4 @@
+import { allowanceView } from './allowance.js';
 import {
   metrics,
   publicURL
@@ -70,7 +71,7 @@ function ranking(r, s) {
 }
 
 function overview(r, s) {
-  return html`<section class="overviewgrid">${ranking(r,s)}<aside class="panel record"><p class="eyebrow">Research record</p><div><strong>${r.sources.length}</strong><span>Sources retained</span></div><div><strong>${r.options.length}</strong><span>Options compared</span></div><div><b>${prettyDate(r.date)}</b><span>Report date</span></div></aside></section>${r.context?html`<div class="noteline"><b>Your goals and preferences</b><p>${r.context}</p></div>`:''}<h2 class="subhead">Strengths and trade-offs</h2><div class="cards">${tradeoffs(r,s)}</div><h2 class="subhead">Limits of this comparison</h2><ul class="notes">${r.warnings.map(w=>html`<li>${w}</li>`)}<li>Unknown and conflicting values are excluded from the fit estimate. Preferences in your notes can be reflected in the priority controls.</li></ul>`;
+  return html`<section class="overviewgrid">${ranking(r,s)}<aside class="panel record"><p class="eyebrow">Research record</p><div><strong>${r.sources.length}</strong><span>Sources retained</span></div><div><strong>${r.options.length}</strong><span>Options compared</span></div><div><b>${prettyDate(r.date)}</b><span>Report date</span></div></aside></section>${r.allowance?html`<details class="preferences"><summary>Private testing allowance at the time of research</summary>${allowanceView(r.allowance)}</details>`:''}${r.context?html`<div class="noteline"><b>Your goals and preferences</b><p>${r.context}</p></div>`:''}<h2 class="subhead">Strengths and trade-offs</h2><div class="cards">${tradeoffs(r,s)}</div><h2 class="subhead">Limits of this comparison</h2><ul class="notes">${r.warnings.map(w=>html`<li>${w}</li>`)}<li>Unknown and conflicting values are excluded from the fit estimate. Preferences in your notes can be reflected in the priority controls.</li></ul>`;
 }
 
 function comparison(r) {

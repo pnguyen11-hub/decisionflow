@@ -29,9 +29,13 @@ export async function tavily(job, env) {
   } catch {
     throw new ResearchError('The search service could not be reached.', 502);
   }
-  if ([402, 429, 432, 433].includes(response.status)) throw new ResearchError(
-    'The search allowance is unavailable. Try again after it resets.', 429);
-  if (!response.ok) throw new ResearchError('The search service could not complete a request.', 502);
+  if (!response.ok) {
+    const limited = [402, 429, 432, 433].includes(response.status);
+    const error = new ResearchError(limited ? 'Tavily rejected the search under its provider allowance or request rate limit.' :
+      'Tavily could not complete the search (HTTP ' + response.status + ').', limited ? 429 : 502);
+    error.rejectedBeforeSearch = [400, 401, 402, 403, 404, 422, 429, 432, 433].includes(response.status);
+    throw error;
+  }
   const data = await response.json();
   if (!Array.isArray(data.results)) throw new ResearchError('Search returned an unreadable response.', 502);
   return data.results;
