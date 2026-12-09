@@ -176,7 +176,7 @@ export function comparison(onReport, old) {
   function second() {
     identity('Set your priorities');
     mount(main,
-      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Review the options and choose how to research them. Personal details stay in this browser.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, goals or preferences<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers or requirements<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details><fieldset class="modebox"><legend>Research method</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names and public website hints. Workers AI checks public source text for facts and findings. Your files, budget and personal notes stay here.</p><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Use only my reviewed notes</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset><p id="estimate" aria-live="polite"></p><button type="button" class="button primary" id="run">Research these options →</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
+      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Review the options and choose how to research them. Personal details stay in this browser.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, goals or preferences<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers or requirements<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details><fieldset class="modebox"><legend>Research method</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names and public website hints. Workers AI checks public source text for facts and findings. Your files, budget and personal notes stay here.</p><label class="radio"><input type="radio" name="method" value="replay"> Rebuild from saved searches · zero provider calls</label><label class="radio"><input type="radio" name="method" value="retry-analysis"> Retry Workers AI with saved searches · zero Tavily credits</label><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Use only my reviewed notes</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset><p id="estimate" aria-live="polite"></p><button type="button" class="button primary" id="run">Research these options →</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
       );
     wireAllowance();
     const form = main.querySelector('form'),
@@ -207,7 +207,7 @@ export function comparison(onReport, old) {
           ' · no credits';
 
       } else if (els.method.value === 'reuse') els.method.value = 'live';
-      form.querySelector('#codebox').hidden = Boolean(privateState) || els.method.value !== 'live';
+      form.querySelector('#codebox').hidden = Boolean(privateState) || !['live','replay','retry-analysis'].includes(els.method.value);
       main.querySelector('#criteria').textContent = 'Suggested criteria · ' + criteriaFor(draft.profile, options.map(o=>o.name)).map(k => metrics[k]
         .label).join(', ');
       main.querySelector('#budget-basis').textContent = ['housing', 'service', 'transport'].includes(draft.profile) ?
@@ -215,7 +215,7 @@ export function comparison(onReport, old) {
     }
     function estimate() {
       const n = searchPlan(options, els.profile.value).length;
-      form.querySelector('#estimate').textContent = els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and 1 Workers AI call. Cached evidence can lower this.' : 'Maximum cost: 0 credits and 0 AI calls.';
+      form.querySelector('#estimate').textContent = els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and up to 2 Workers AI calls (readiness and analysis). Cached evidence can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and 1 Workers AI call.' : 'Maximum cost: 0 credits and 0 AI calls.';
     }
     els.profile.onchange = () => { criteria(); estimate(); };
     criteria();
@@ -229,7 +229,7 @@ export function comparison(onReport, old) {
     };
     form.onchange = () => {
       estimate();
-      main.querySelector('#codebox').hidden = Boolean(privateState) || els.method.value !== 'live';
+      main.querySelector('#codebox').hidden = Boolean(privateState) || !['live','replay','retry-analysis'].includes(els.method.value);
     };
     form.onsubmit = e => e.preventDefault();
     form.onkeydown = e => {
@@ -241,7 +241,9 @@ export function comparison(onReport, old) {
       const error = form.querySelector('.error');
       error.textContent = '';
       progress.textContent = '';
-      const live = els.method.value === 'live',
+      const replay = els.method.value==='replay' || els.method.value==='retry-analysis';
+      const researchAction=replay?els.method.value:'research';
+      const live = els.method.value === 'live' || replay,
         code = els.code.value;
       els.code.value = '';
       if (live && localMessage) {error.textContent=localMessage;return;}
@@ -264,7 +266,7 @@ export function comparison(onReport, old) {
               ...(!privateState ? {Authorization:'Bearer '+code} : {})
             },
             body: JSON.stringify({
-              action: 'research', requestId: crypto.randomUUID(), options,
+              action: researchAction, requestId: crypto.randomUUID(), options,
               profile: draft.profile
             })
           });

@@ -117,7 +117,7 @@ export async function privateResearch(body, config, {
             if (failed) return problem((await failed.json()).error, failed.status, {allowance:getAllowance()});
           }
           const needed = phase === 'start' ? {month:count,day:count,window:1} :
-            phase === 'ai' ? {ai:1} : {month:1,day:1};
+            phase === 'ai' ? {ai:count} : {month:1,day:1};
           const start = ledger.change(needed, phase === 'start' ? {window:1} : needed);
           if (start.blocked.length) {
             stats.blockedBy = start.blocked;
@@ -141,8 +141,8 @@ export async function privateResearch(body, config, {
           body: JSON.stringify(input)
         }).catch(error => { throw Object.assign(Error('AI could not be reached.'), {rejectedBeforeSearch:beforeDispatchFailure(error),notDispatched:beforeDispatchFailure(error)}); });
         if ([400,401,403,404,422,429].includes(reply.status))
-          throw Object.assign(new ResearchError('Workers AI rejected the request. The sourced comparison is available.', reply.status === 429 ? 429 : 503), {rejectedBeforeSearch:true});
-        if (!reply.ok) throw Error('AI unavailable');
+          throw Object.assign(new ResearchError('Workers AI rejected the request. The sourced comparison is available.', reply.status === 429 ? 429 : 503), {rejectedBeforeSearch:true,providerStatus:reply.status});
+        if (!reply.ok) throw Object.assign(new ResearchError('AI service returned HTTP '+reply.status+'.',reply.status),{providerStatus:reply.status});
         const data = await reply.json();
         if (data.success !== true) throw Error('AI unavailable');
         stats.aiResponded = true;
@@ -159,7 +159,12 @@ export async function privateResearch(body, config, {
       if (stats.searches) await checkFree(0);
       try { return getAllowance(); } catch { return { ...providerSnapshot }; }
     },
+    recordStages(stages) {
+      stats.stages=stages;
+      ledger.recordReceipt(payload.requestId,{finished:new Date().toISOString(),stages,analysis:stats.analysis});
+    },
     reportReady(report) {
+      stats.analysis=report.analysisStatus;
       stats.reportComplete = true;
       stats.sources = report.sources.length;
       stats.matchedOptions = new Set(report.sources.map(s => s.optionId)).size;

@@ -18,12 +18,11 @@ export async function research({
   options,
   profile = profileFor(options.map(o => o.name)),
   search,
-  ai, cache,
+  ai, cache, plan = searchPlan(options, profile),
   emit = () => {},
   now = new Date().toISOString()
 }) {
-  const plan = searchPlan(options, profile),
-    sources = [],
+  const sources = [],
     warnings = [];
   for (const o of options.filter(o => ambiguous(o.name))) warnings.push('Add the display size and chip for ' + o.name +
     ' to match the exact model.');
@@ -33,12 +32,12 @@ export async function research({
     total: plan.length
   });
   for (const [i, job] of plan.entries()) {
-    if (alreadyCovered(job,sources)) continue;
+    if (alreadyCovered(job,sources,profile)) continue;
     try {
       const hit = await search(job);
       collect(Array.isArray(hit) ? hit : hit.results, job.option, hit.retrieved || now, sources);
     } catch (e) {
-      if (!sources.length) throw e;
+      if (!sources.length || e.preflight) throw e;
       if (e.status === 429) {
         warnings.push((e instanceof ResearchError ? e.message : 'A research limit was reached.') + ' Previously retrieved evidence is shown.');
         break;

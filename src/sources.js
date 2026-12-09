@@ -1,3 +1,5 @@
+import {evaluate} from '../public/lib/evidence.js';
+import {specRows} from '../public/lib/spec-tables.js';
 export { matchesOption } from '../public/lib/identity.js';
 import { otherModel, matchesOption, confirmedDate } from '../public/lib/identity.js';
 import { passages } from './passages.js';
@@ -26,28 +28,35 @@ export function collect(results, option, now, sources) {
     if (!url || typeof item.title !== 'string') continue;
     const title = item.title.slice(0,240);
     if (!matchesOption(title,option.name) || otherModel(new URL(url).pathname,option.name)) continue;
-    const excerpt = passages(item,option.name);
+    const category = roleOf(url,option);
+    const rows = ['Other source','Independent review','Official','Provided website'].includes(category)
+      ? specRows(item.raw_content,option.name) : [];
+    const excerpt = [...new Set([...rows,passages(item,option.name)].filter(Boolean))].join('\n');
     if (!excerpt) continue;
     const existing = sources.find(s => s.optionId === option.id && (s.url === url || s.excerpt === excerpt));
     if (existing) {
       if (!existing.excerpt.includes(excerpt)) existing.excerpt = (existing.excerpt+'\n'+excerpt).slice(0,15000);
       continue;
     }
-    const category = roleOf(url,option);
     sources.push({
       id: 's' + (sources.length + 1),
       optionId: option.id,
       title,
       url,
       excerpt,
-      category, model:option.name,
+      specRows:rows, category, model:option.name,
       retrieved: now,
       published: confirmedDate(item.published_date,title,category,excerpt,now)
     });
   }
 }
 
-export function alreadyCovered(job,sources) {
+export function alreadyCovered(job,sources,profile) {
+  if (job.stage==='cached evidence' || job.stage==='offline replay') return false;
+  if (profile && job.stage) {
+    const rows=evaluate([job.option],profile,sources,new Date().toISOString());
+    return Object.values(rows).filter(row=>row[job.option.id]?.value!=null).length>=2;
+  }
   const category = job.query.endsWith('independent review measured results limitations') ? 'Independent review' :
     job.domains[0] === 'reddit.com' ? 'Community' : null;
   return category && sources.some(s=>s.optionId===job.option.id && s.category===category);

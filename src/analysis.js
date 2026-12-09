@@ -74,6 +74,22 @@ export function validateAnalysis(data, sources, keys) {
   const pairedTests = benchmarkPairs(data?.tests, sources);
   return { facts, findings, highlights, pairedTests };
 }
+export const model='@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+export const response_format={type:'json_object'};
+export function decodeAnalysis(result) {
+  let raw=result?.response ?? result;
+  if(typeof raw==='string') {
+    try { raw=JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g,'')); }
+    catch { throw Error('AI returned incomplete or invalid JSON.'); }
+  }
+  if(!Array.isArray(raw?.facts) || !Array.isArray(raw?.findings)) throw Error('AI response lacked the required facts and findings lists.');
+  return raw;
+}
+export async function checkAnalysis(ai) {
+  if(!ai) throw Error('Workers AI is not connected.');
+  decodeAnalysis(await ai.run(model,{temperature:0,max_tokens:64,response_format,
+    messages:[{role:'user',content:'Return JSON with two empty arrays named facts and findings.'}]}));
+}
 export async function analyze(sources, options, profile, ai, cache, warnings) {
   const keys = criteriaFor(
     profile,
@@ -102,9 +118,9 @@ export async function analyze(sources, options, profile, ai, cache, warnings) {
   }));
   const key = await digest(['validated-analysis-2', profile, options, input]);
   const cached = cache && (await cache({ op: 'get', key })).value;
-  if (cached) return validateAnalysis(cached, sources, keys);
+  if (cached) return {...validateAnalysis(cached,sources,keys),analysisStatus:{state:'cached'}};
   try {
-    const r = await ai.run('@cf/meta/llama-3.1-8b-instruct-fp8-fast', {
+    const r = await ai.run(model, {response_format,
       temperature: 0,
       max_tokens: 1600,
       messages: [
@@ -123,12 +139,9 @@ export async function analyze(sources, options, profile, ai, cache, warnings) {
         }
       ]
     });
-    const raw =
-      typeof r.response === 'string'
-        ? JSON.parse(r.response.replace(/^ *\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60 *$/g, ''))
-        : r.response;
-    if (!Array.isArray(raw?.facts) || !Array.isArray(raw?.findings)) throw Error();
+    const raw = decodeAnalysis(r);
     const verified = validateAnalysis(raw, sources, keys);
+    verified.analysisStatus={state:'completed',proposed:raw.facts.length,accepted:verified.facts.length};
     if (cache) await cache({ op: 'put', key, value: { ...verified, tests: verified.pairedTests.flat() } });
     return verified;
   } catch (e) {
@@ -137,6 +150,8 @@ export async function analyze(sources, options, profile, ai, cache, warnings) {
         ? e.message
         : 'AI analysis was unavailable. The report uses checked source fields and observations.'
     );
-    return fallback();
+    const reason=/^AI (returned|response lacked)/.test(e.message)?e.message:e.providerStatus?('Workers AI HTTP '+e.providerStatus):e.status?('AI service error '+e.status):'AI request or processing failed.';
+    warnings.push(reason);
+    return {...fallback(),analysisStatus:{state:'failed',reason}};
   }
 }

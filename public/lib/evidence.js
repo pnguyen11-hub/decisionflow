@@ -1,3 +1,4 @@
+import {tableValue} from './spec-tables.js';
 import { blocks, fieldValue, storageChoices } from './grounding.js';
 import { otherModel } from './identity.js';
 import {
@@ -66,6 +67,8 @@ export function readValue(key, quote) {
 }
 export function validateClaim(candidate, sources) {
   const src = sources.find(s => s.id === candidate.sourceId && s.optionId === candidate.optionId);
+  if(candidate.table) return !!(src?.specRows?.includes(candidate.quote) && src.excerpt.includes(candidate.quote) &&
+    !otherModel(candidate.quote,src.model) && Number.isFinite(candidate.value) && tableValue(candidate.key,candidate.quote)===candidate.value);
   if (!src || (src.model && otherModel(src.excerpt,src.model)) || !['Official', 'Provided website', 'Marketplace', 'User document', 'Sample listing'].includes(src.category))
     return false;
   if (['web','video','playback','streamed','listening','runtime','thunderbolt','ssd'].includes(candidate.key) && src.category !== 'Official') return false;
@@ -95,6 +98,11 @@ export function evaluate(options, profile, sources, now, extracted=[]) {
     for (const option of options) {
       const claims = [];
       for (const s of sources.filter(s => s.optionId === option.id)) {
+        for (const quote of s.specRows || []) {
+          const value=tableValue(key,quote);
+          if(value!==null && s.excerpt.includes(quote) && !otherModel(quote,option.name))
+            claims.push({key,optionId:option.id,sourceId:s.id,quote,value,table:true});
+        }
         for (const quote of new Set([...statements(s.excerpt),...blocks(s.excerpt)])) {
           const value = fieldValue(key,quote,s.category==='Official',readValue);
           const claim = {
@@ -137,10 +145,18 @@ export function evaluate(options, profile, sources, now, extracted=[]) {
           'This is a user-reviewed entry. Its publisher has not been independently confirmed.' : authority ?
           'An exact-model statement from the official provider.' :
           'A matching, labeled value from a listing or submitted source.';
+        if (!authority && claims.every(c=>c.table)) {
+          status='Publisher-reported';
+          reason='Reported in a model-specific specification table. Check the original manufacturer specification.';
+        }
         if (dated && !onlySample) value = null;
       }
       const configurationClaims=[];
       if(key==='capacity') {
+        for(const claim of claims.filter(c=>c.table)) {
+          const sizes=[...claim.quote.split('—')[0].matchAll(/(\d+)\s*GB\b/ig)].map(m=>Number(m[1])).sort((a,b)=>a-b);
+          if(sizes.length>1) configurationClaims.push({sourceId:claim.sourceId,quote:claim.quote,sizes});
+        }
         for(const src of sources.filter(s=>s.optionId===option.id && s.category==='Official' && !otherModel(s.excerpt,option.name))) {
           for(const quote of new Set([...statements(src.excerpt),...blocks(src.excerpt)])) {
             if(!src.excerpt.includes(quote) || /ignore (all|previous)|outdated|wrong model|incorrect/i.test(src.excerpt)) continue;

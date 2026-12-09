@@ -220,3 +220,10 @@ test('opening older saved web evidence removes sibling sources and unconfirmed d
   assert.equal(fixed.sources[0].published, null);
   assert.equal(fixed.rows.grams.o2.value, 170);
 });
+
+test('secondary source extraction follows the named parent section across tables and prose',async()=>{
+  const {specRows,tableValue}=await import('../public/lib/spec-tables.js');
+  const text=['## Atlas 4 specifications','### Design','| Specification | Atlas 4 |','| Weight | 6.00 ounces / 170 grams |','### Display','The Atlas 4 uses a 6.1-inch OLED display.','## Atlas 4 Pro specifications','### Design','| Weight | 195 grams |'].join('\n');
+  const rows=specRows(text,'Atlas 4');
+  assert.deepEqual(rows.map(q=>tableValue('grams',q)??tableValue('display',q)),[170,6.1]);
+});

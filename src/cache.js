@@ -1,3 +1,4 @@
+import {previousPlan} from '../public/lib/research-plan.js';
 import { collect, alreadyCovered } from './sources.js';
 // The caller wraps each operation in a SQLite transaction (local or Durable Object).
 const week = 7 * 86400000;
@@ -45,7 +46,7 @@ export function boundedResults(hits) {
       )
     );
 }
-export async function prepareRun(stub, plan, options, profile, id) {
+export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false) {
   const post = async (route, data) => {
     const res = await stub.fetch('https://usage/' + route, { method: 'POST', body: JSON.stringify(data) });
     const result = await res.json();
@@ -66,14 +67,21 @@ export async function prepareRun(stub, plan, options, profile, id) {
   const release = () => cache({ op: 'release', key, id });
   try {
     const entries = new Map();
-    for (const job of plan) {
-      const k = await digest(['basic-full-v2', job.query, job.domains]);
-      entries.set(job.query, { k, hit: (await cache({ op: 'get', key: k })).value });
+    const jobs=[];
+    for (const job of [...previousPlan(options,profile),...plan]) {
+      const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
+      let hit=(await cache({op:'get',key:k})).value;
+      if(!hit && job.query!==job.query.toLowerCase())
+        hit=(await cache({op:'get',key:await digest(['basic-full-v2',job.query,job.domains])})).value;
+      if(!hit && (cacheOnly || !job.stage)) continue;
+      jobs.push(hit ? {...job,stage:'cached evidence'} : job);
+      entries.set(job.query,{k,hit});
     }
+    if(cacheOnly && !jobs.length) throw Object.assign(Error('No saved public evidence for these options.'),{status:404});
     let count = 0;
     const known = [];
-    for (const job of plan) {
-      if (alreadyCovered(job, known)) continue;
+    for (const job of jobs) {
+      if (alreadyCovered(job, known,profile)) continue;
       const { hit } = entries.get(job.query);
       if (hit) collect(hit.results, job.option, hit.retrieved, known);
       else count++;
@@ -87,7 +95,7 @@ export async function prepareRun(stub, plan, options, profile, id) {
       }
     }
     return {
-      finish,
+      jobs, finish,
       cache,
       post,
       async retrieve(job, fetchResults) {

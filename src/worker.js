@@ -1,3 +1,4 @@
+import {checkAnalysis} from './analysis.js';
 import { prepareRun } from './cache.js';
 import {
   resolveProfile,
@@ -63,7 +64,7 @@ async function input(request) {
     throw Error('The request could not be read.');
   }
 }
-export function createWorker(provider = tavily, { getAllowance, reportReady } = {}) {
+export function createWorker(provider = tavily, { getAllowance, reportReady, recordStages } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -89,10 +90,12 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
       if (!await authorized(request.headers.get('authorization'), env.DECISIONFLOW_ACCESS_CODE)) return json({
         error: 'Check your access code.'
       }, 401);
-      let options, profile, requestId;
+      let options, profile, requestId, cacheOnly, offline;
       try {
         const body = await input(request);
-        if (body?.action !== 'research' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+        offline=body?.action==='replay';
+        cacheOnly=offline || body?.action==='retry-analysis';
+        if ((!cacheOnly && body?.action !== 'research') || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
           throw new ResearchError('Use the final Research button to authorize this request.', 400);
         requestId = body.requestId;
         options = validateOptions(body?.options);
@@ -105,7 +108,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
       let run;
       try {
         const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
-        run = await prepareRun(stub, searchPlan(options,profile), options, profile, requestId);
+        run = await prepareRun(stub, searchPlan(options,profile), options, profile, requestId, cacheOnly);
       } catch(e) {
         return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
       }
@@ -124,6 +127,59 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
           throw e;
         }
       }
+      const stages=[];
+      let ready=false, held=null;
+      async function releaseAnalysisSlot() {
+        if(held) { const reserved=held; held=null; await run.post('refund',{charged:reserved}); }
+      }
+      const ai=env.AI && {async run(model,input) {
+        if(!held) return dispatch('ai',()=>env.AI.run(model,input));
+        const slot=held; held=null;
+        try {return await env.AI.run(model,input);}
+        catch(e) {if(e.rejectedBeforeSearch) await run.post('refund',{charged:slot}); throw e;}
+      }};
+      async function fetchEvidence(job) {
+        if(cacheOnly) throw new ResearchError('Cached replay cannot search.',400);
+        if(!ready) {
+          const stage={stage:'AI readiness',tavilyCredits:0};
+          stages.push(stage);
+          recordStages?.(stages);
+          try {
+            if(!ai) throw Error('Workers AI is not connected.');
+            const pair=await run.post('reserve',{phase:'ai',count:2});
+            held=pair.charged;
+            await checkAnalysis({async run(model,input) {
+              try {const result=await env.AI.run(model,input);contacted=true;return result;}
+              catch(e) {if(e.rejectedBeforeSearch) await run.post('refund',{charged:pair.charged}); throw e;}
+            }});
+            ready=true;stage.status='ready';recordStages?.(stages);
+          }
+          catch(e) {
+            stage.status='failed';
+            stage.reason=e.providerStatus?'Provider HTTP '+e.providerStatus:/^AI (returned|response lacked)|^Workers AI is/.test(e.message)?e.message:'Service or AI allowance unavailable';
+            recordStages?.(stages);
+            throw Object.assign(new ResearchError('AI readiness check failed. No search was sent. '+(e.status?'Service status '+e.status+'.':/^AI |^Workers AI is/.test(e.message)?e.message:'Service unavailable.'),503),{preflight:true});
+          }
+        }
+        const stage={stage:job.stage,optionId:job.option.id,tavilyCredits:0,status:'not sent'};
+        stages.push(stage);
+        return dispatch('search',async()=>{
+          stage.status='awaiting provider'; stage.tavilyCredits=null;
+          recordStages?.(stages);
+          try {
+            const results=await provider(job,env);
+            stage.status=Number.isFinite(results.credits)?'provider confirmed':'basic search completed';
+            stage.tavilyCredits=results.credits ?? 1;
+            recordStages?.(stages);
+            return results;
+          } catch(e) {
+            stage.status=e.rejectedBeforeSearch?'rejected':'charge unconfirmed';
+            stage.tavilyCredits=e.rejectedBeforeSearch?0:null;
+            recordStages?.(stages);
+            throw e;
+          }
+        });
+      }
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
         async start(controller) {
@@ -132,14 +188,17 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
             const report = await research({
               options,
               profile,
-              ai: env.AI ? {run:(model,input) => dispatch('ai', () => env.AI.run(model,input))} : null,
+              plan:run.jobs, ai:offline?null:ai,
               cache: run.cache,
-              search: job => run.retrieve(job, j => dispatch('search', () => provider(j,env))),
+              search: async job => { const result=await run.retrieve(job,fetchEvidence); if(job.stage==='cached evidence') stages.push({stage:job.stage,optionId:job.option.id,tavilyCredits:0}); return result; },
               emit: event => send({
                 kind: 'progress',
                 ...event
               })
             });
+            stages.push({stage:'analysis',status:report.analysisStatus?.state || 'offline extraction',tavilyCredits:0});
+            report.stages=stages;
+            await releaseAnalysisSlot();
             if (getAllowance) report.allowance = await getAllowance();
             reportReady?.(report);
             send({
@@ -147,6 +206,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
               report
             });
           } catch (e) {
+            await releaseAnalysisSlot();
             send({
               kind: 'error',
               ...(getAllowance && { allowance: await getAllowance() }),
@@ -154,7 +214,9 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
                 'The comparison could not finish. Try again later.'
             });
           } finally {
-            try { await run.finish(contacted); } finally { controller.close(); }
+            try { recordStages?.(stages); } finally {
+              try { await run.finish(contacted); } finally { controller.close(); }
+            }
           }
         }
       });

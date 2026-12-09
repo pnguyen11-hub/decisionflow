@@ -58,7 +58,7 @@ export class ResearchUsage {
         ['m' + month, phase==='ai'?0:count, cap.month, monthEnd],
         ['d' + day, phase==='ai'?0:count, cap.day, dayEnd],
         ['w' + window, phase==='start'?1:0, cap.window, (window + 1) * 600000],
-        ['ai' + day, phase==='ai'?1:0, cap.ai, dayEnd]
+        ['ai' + day, phase==='ai'?count:0, cap.ai, dayEnd]
       ];
       const names = ['Monthly searches', 'Daily searches', 'Comparison starts per 10 minutes', 'Daily AI calls'];
       const reasons = [];

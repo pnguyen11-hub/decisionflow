@@ -192,12 +192,12 @@ test('private Worker uses both providers from two names, overrides stale device 
     assert.equal(report.profile, 'phone');
     assert.equal(report.rows.grams.o1.value, 171);
     assert.deepEqual(report.highlights, ['s1']);
-    assert.equal(report.allowance.day.remaining, privateCaps.day - 8);
+    assert.equal(report.allowance.day.remaining, privateCaps.day - 2);
     assert.doesNotMatch(JSON.stringify(report), /mock-tavily|mock-cf|Thunderbolt/);
   }
   assert.equal((await run()).status,200);
-  assert.equal(searches,8);
-  assert.equal(ai,1);
+  assert.equal(searches,2);
+  assert.equal(ai,2);
 });
 test('unconfigured private preview does not call either provider', async () => {
   const response = await privateResearch('{}', {}, {
@@ -247,7 +247,7 @@ test('rejected, unknown and unattempted private calls are accounted separately',
   assert.equal(denied.status, 429);
   assert.equal((await denied.json()).allowance.tavily.remaining, 1);
   assert.equal(ledger.change().allowance.window.remaining, before.window.remaining);
-  const call = async () => Response.json(usage);
+  const call = async url => url.endsWith("/usage")?Response.json(usage):Response.json({success:true,result:{response:{facts:[],findings:[]}}});
   for (const rejected of [true, false]) {
     const search = async () => { throw Object.assign(Error('fixture'), { rejectedBeforeSearch:rejected }); };
     const resp = await privateResearch(optionsJSON(), env, { call, search });
@@ -256,14 +256,14 @@ test('rejected, unknown and unattempted private calls are accounted separately',
   }
   const info = ledger.change().allowance;
   assert.equal(info.window.remaining, before.window.remaining - 2);
-  assert.equal(info.ai.remaining, before.ai.remaining);
+  assert.equal(info.ai.remaining, before.ai.remaining-2);
   assert.equal(info.month.remaining, before.month.remaining - 1);
 });
 
 test('a partial report spends only the successful searches and returns a rejected AI call', async t => {
   const env = privateTestEnv(t);
   let count = 0;
-  const call = async url => url.endsWith('/usage') ? Response.json(usage) : new Response('', {status: 403});
+  const call = async (url,init) => url.endsWith('/usage') ? Response.json(usage) : JSON.parse(init.body).max_tokens===64 ? Response.json({success:true,result:{response:{facts:[],findings:[]}}}):new Response('', {status: 403});
   const search = async ({option}) => {
     if (count++ === 1) throw Object.assign(Error('rejected'), {rejectedBeforeSearch: true});
     return [{title: option.name, url:'https://apple.com/iphone', content:'Weight: 171 grams.'}];
@@ -272,13 +272,13 @@ test('a partial report spends only the successful searches and returns a rejecte
   assert.equal(report.sources.length, 1);
   assert.match(report.warnings.join(' '), /partial/);
   assert.equal(report.allowance.day.remaining, 119);
-  assert.equal(report.allowance.ai.remaining, 16);
+  assert.equal(report.allowance.ai.remaining, 15);
 });
 
 test('checking balance or sending unsigned input contacts neither provider; replay is blocked', async t => {
   const env=privateTestEnv(t);
   let requests=0;
-  const fake={call:async()=>{requests++;return Response.json(usage)}, search:async()=>{requests++;return []}};
+  const fake={call:async(url)=>{requests++;return url.endsWith("/usage")?Response.json(usage):Response.json({success:true,result:{response:{facts:[],findings:[]}}})}, search:async()=>{requests++;return []}};
   for(const body of [{action:'allowance'},{options},{action:'research',requestId:'invalid',options}]) {
     const response=await privateResearch(JSON.stringify(body),env,fake);
     assert.equal(response.status,body.action==='allowance'?200:400);
@@ -305,7 +305,7 @@ test('an interrupted run keeps the completed raw lookup and retries only missing
   first=false;
   assert.equal((await run()).sources.length,2);
   assert.deepEqual([...counts.values()].slice(0,2),[1,2]);
-  assert.equal(new PrivateUsage(env.DECISIONFLOW_USAGE_DB).change().allowance.day.remaining,112);
+  assert.equal(new PrivateUsage(env.DECISIONFLOW_USAGE_DB).change().allowance.day.remaining,116);
 });
 
 test('cache expires on schedule and hits preserve their original evidence date',t=>{
@@ -318,4 +318,38 @@ test('cache expires on schedule and hits preserve their original evidence date',
   assert.deepEqual(ledger.cache({op:'get',key:'test'}).value,hit);
   now+=86400000;
   assert.equal(ledger.cache({op:'get',key:'test'}).value,null);
+});
+
+test('unavailable AI or malformed readiness JSON blocks every Tavily search', async t=>{
+  for(const response of [()=>new Response('',{status:503}),()=>Response.json({success:true,result:{response:'incomplete {'}})]) {
+    const env=privateTestEnv(t), stats={searches:0};
+    const call=async url=>url.endsWith('/usage')?Response.json(usage):response();
+    const result=await privateResearch(JSON.stringify({action:'research',requestId:crypto.randomUUID(),options}),env,{call,stats,search:()=>assert.fail('search before ready')});
+    await assert.rejects(readStream(result,()=>{}),/readiness check failed/);
+    assert.equal(stats.searches,0);
+    assert.equal(stats.stages.length,1);
+    assert.equal(stats.stages[0].status,'failed');
+    assert.equal(stats.stages[0].tavilyCredits,0);
+    assert.ok(stats.stages[0].reason);
+  }
+});
+test('failed analysis leaves raw evidence for an offline replay with no service calls',async t=>{
+  const env=privateTestEnv(t),stats={searches:0};
+  const call=async (url,init)=>url.endsWith('/usage')?Response.json(usage):Response.json({success:true,result:{response:JSON.parse(init.body).max_tokens===64?{facts:[],findings:[]}:'broken {'}});
+  const search=async({option})=>Object.assign([{title:option.name,url:'https://apple.com/'+option.id,content:'Weight: 170 grams; Video playback: Up to 22 hours.'}],{credits:1});
+  const body=action=>JSON.stringify({action,options,requestId:crypto.randomUUID()});
+  const r=await readStream(await privateResearch(body('research'),env,{search,call,stats}),()=>{});
+  assert.equal(r.analysisStatus.state,'failed');
+  assert.match(r.analysisStatus.reason,/invalid JSON/);
+  assert.deepEqual(r.stages.map(s=>s.tavilyCredits),[0,1,1,0]);
+  const forbidden=()=>assert.fail('offline replay contacted a provider');
+  const saved=await readStream(await privateResearch(body('replay'),env,{search:forbidden,call:forbidden}),()=>{});
+  assert.equal(saved.rows.grams.o1.value,170);
+  assert.ok(saved.stages.every(s=>s.tavilyCredits===0));
+  let calls=0;
+  const retryCall=async url=>{assert.ok(url.startsWith('https://api.cloudflare.com/'));calls++;return Response.json({success:true,result:{response:{facts:[],findings:[]}}});};
+  const retry=await readStream(await privateResearch(body('retry-analysis'),env,{search:forbidden,call:retryCall}),()=>{});
+  assert.equal(calls,1);
+  assert.equal(retry.analysisStatus.state,'completed');
+  assert.ok(retry.stages.every(s=>s.tavilyCredits===0));
 });

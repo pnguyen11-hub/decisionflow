@@ -9,7 +9,7 @@ export const brands = [
   [/\buber\b/i, 'uber.com'],
   [/\blyft\b/i, 'lyft.com']
 ];
-export function searchPlan(options, profile) {
+export function previousPlan(options, profile) {
   const topics = {
     phone:
       'official technical specifications diagonal display weight base storage main camera video playback',
@@ -63,4 +63,13 @@ export function searchPlan(options, profile) {
         });
       }
   return plan;
+}
+
+export function searchPlan(options,profile) {
+  const primary=previousPlan(options,profile).slice(0,options.filter(o=>!ambiguous(o.name)).length);
+  const topic=({housing:'rent floor area lease',service:'pricing terms',transport:'fares travel time',general:'cost features'})[profile] || 'technical specifications';
+  return [
+    ...primary.map(j=>({...j,stage:'specifications',query:'"'+j.option.name+'" '+topic})),
+    ...primary.map(j=>({...j,stage:'missing evidence',domains:[],query:'"'+j.option.name+'" '+topic+' review measurements'}))
+  ];
 }

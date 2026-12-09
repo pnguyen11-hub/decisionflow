@@ -24,7 +24,7 @@ export async function tavily(job, env) {
         search_depth: 'basic',
         auto_parameters: false,
         max_results: 4,
-        include_answer: false,
+        include_answer: false, include_usage:true,
         include_raw_content: 'markdown',
         include_published_date: true
       })
@@ -41,5 +41,6 @@ export async function tavily(job, env) {
   }
   const data = await response.json();
   if (!Array.isArray(data.results)) throw new ResearchError('Search returned an unreadable response.', 502);
+  if(Number.isFinite(data.usage?.credits)) data.results.credits=data.usage.credits;
   return data.results;
 }

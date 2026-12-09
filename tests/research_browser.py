@@ -40,7 +40,7 @@ def run():
                 names.nth(0).fill("iPhone 15")
                 names.nth(1).fill("iPhone 16")
                 names.nth(1).press("Enter")
-                expect(page.locator("#estimate")).to_contain_text("8 Tavily")
+                expect(page.locator("#estimate")).to_contain_text("4 Tavily")
             review()
             page.locator('summary').filter(has_text="Personal goals").click()
             page.locator('[name=context]').fill("Everyday personal use. Price-to-performance matters.")

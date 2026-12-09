@@ -53,6 +53,7 @@ function bindings(extra = {}) {
   };
   const env = {
     DECISIONFLOW_ACCESS_CODE: 'fixture-only',
+    AI:{run:async()=>({response:{facts:[],findings:[]}})},
     TAVILY_API_KEY: 'fixture-only',
     ...extra
   };
@@ -128,10 +129,10 @@ test('normal entry point streams actual progress and a cited report', async () =
   });
   const stages = [],
     r = await readStream(await w.fetch(request(), bindings()), ev => stages.push(ev));
-  assert.equal(calls, 8);
+  assert.equal(calls, 4);
   assert.equal(r.rows.area.o2.value, 550);
   assert.equal(r.sources.length, 2);
-  assert.deepEqual(stages.filter(s => s.stage.startsWith('Collected')).map(s => s.done), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(stages.filter(s => s.stage.startsWith('Collected')).map(s => s.done), [1, 2, 3, 4]);
 });
 test('persistent reservations enforce the cap across Worker instances, including concurrent requests', async () => {
   let calls = 0;
@@ -144,7 +145,7 @@ test('persistent reservations enforce the cap across Worker instances, including
   }).fetch(request(), env)));
   assert.deepEqual(res.map(x => x.status).sort(), [200, 409, 409]);
   await Promise.all(res.map(r => r.text()));
-  assert.equal(calls, 8);
+  assert.equal(calls, 4);
   assert.equal(limits({
     MONTHLY_SEARCH_CAP: 900000
   }).month, 800);
@@ -152,7 +153,7 @@ test('persistent reservations enforce the cap across Worker instances, including
 test('AI has a separate ceiling; reading report and priority changes spend nothing', async () => {
   let ai = 0;
   const env = bindings({
-    DAILY_AI_CAP: '1',
+    DAILY_AI_CAP: '2',
     AI: {
       run: async () => {
         ai++;
@@ -171,13 +172,13 @@ test('AI has a separate ceiling; reading report and priority changes spend nothi
   }]);
   const a = await readStream(await w.fetch(request(), env), () => {}),
     b = await readStream(await w.fetch(request(), env), () => {});
-  assert.equal(ai, 1);
+  assert.equal(ai, 2);
   assert.deepEqual(a.highlights, ['s1']);
   assert.deepEqual(b.highlights, ['s1']);
 });
 test('provider error is readable, spent reservations are retained, secrets stay server-side', async () => {
   const env = bindings({
-    MONTHLY_SEARCH_CAP: 8
+    MONTHLY_SEARCH_CAP: 4
   });
   const w = createWorker(async () => {
     throw new ResearchError('The search allowance is unavailable.', 429);

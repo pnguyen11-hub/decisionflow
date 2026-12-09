@@ -14,6 +14,14 @@ export class PrivateUsage {
     this.clock = clock;
   }
 
+  recordReceipt(id,data) {
+    const db=new DatabaseSync(this.file);
+    try {
+      db.exec('PRAGMA busy_timeout=4000');
+      db.exec('CREATE TABLE IF NOT EXISTS research_receipts (id TEXT PRIMARY KEY, detail TEXT NOT NULL)');
+      db.prepare('INSERT OR REPLACE INTO research_receipts VALUES(?,?)').run(id,JSON.stringify(data));
+    } finally { db.close(); }
+  }
   cache(msg) {
     const db = new DatabaseSync(this.file);
     try {
