@@ -1,3 +1,4 @@
+import { prepareRun } from './cache.js';
 import {
   resolveProfile,
   validateOptions
@@ -88,9 +89,12 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
       if (!await authorized(request.headers.get('authorization'), env.DECISIONFLOW_ACCESS_CODE)) return json({
         error: 'Check your access code.'
       }, 401);
-      let options, profile;
+      let options, profile, requestId;
       try {
         const body = await input(request);
+        if (body?.action !== 'research' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+          throw new ResearchError('Use the final Research button to authorize this request.', 400);
+        requestId = body.requestId;
         options = validateOptions(body?.options);
         profile = resolveProfile(options.map(o => o.name), body?.profile);
       } catch (e) {
@@ -98,30 +102,26 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
           error: e instanceof Error ? e.message : 'Check your options.'
         }, e.status || 400);
       }
-      const count = searchPlan(options, profile).length;
-      let ai = false;
-      if (count) {
+      let run;
+      try {
+        const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
+        run = await prepareRun(stub, searchPlan(options,profile), options, profile, requestId);
+      } catch(e) {
+        return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
+      }
+      let contacted = false;
+      async function dispatch(phase, fn) {
+        let charge;
         try {
-          const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
-          const res = await stub.fetch('https://usage/reserve', {
-            method: 'POST',
-            body: JSON.stringify({
-              count,
-              wantAI: Boolean(env.AI)
-            })
-          });
-          const reservation = await res.json();
-          if (!res.ok) {
-            if ([429, 503].includes(res.status) && typeof reservation.error === 'string')
-              return json(reservation, res.status);
-            throw Error();
-          }
-          if (reservation.ok !== true) throw Error();
-          ai = reservation.ai === true;
-        } catch {
-          return json({
-            error: 'The usage limit could not be checked. Try again later.'
-          }, 503);
+          charge = await run.post('reserve',{phase,count:1});
+          const result = await fn();
+          contacted = true;
+          return result;
+        } catch(e) {
+          if (charge && !e.notDispatched) contacted = true;
+          if (charge && e.rejectedBeforeSearch) await run.post('refund', {charged:charge.charged});
+          if (e.status && !(e instanceof ResearchError)) throw Object.assign(new ResearchError(e.message,e.status),{allowance:e.allowance});
+          throw e;
         }
       }
       const encoder = new TextEncoder();
@@ -132,8 +132,9 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
             const report = await research({
               options,
               profile,
-              ai: ai ? env.AI : null,
-              search: job => provider(job, env),
+              ai: env.AI ? {run:(model,input) => dispatch('ai', () => env.AI.run(model,input))} : null,
+              cache: run.cache,
+              search: job => run.retrieve(job, j => dispatch('search', () => provider(j,env))),
               emit: event => send({
                 kind: 'progress',
                 ...event
@@ -153,7 +154,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady } = 
                 'The comparison could not finish. Try again later.'
             });
           } finally {
-            controller.close();
+            try { await run.finish(contacted); } finally { controller.close(); }
           }
         }
       });

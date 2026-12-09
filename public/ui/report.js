@@ -1,3 +1,4 @@
+import { practicalValue } from '../lib/preferences.js';
 import { allowanceView } from './allowance.js';
 import {
   metrics,
@@ -40,7 +41,7 @@ function format(key, value) {
 }
 const sourceButton = id =>
   html`<button class="citation" data-source="${id}" aria-label="Inspect source ${id}">${id.toUpperCase()}</button>`;
-const refs = cell => [...new Set(cell.claims.map(c => c.sourceId))].map(sourceButton);
+const refs = cell => [...new Set([...cell.claims,...(cell.configurationClaims||[])].map(c => c.sourceId))].map(sourceButton);
 
 function quality(cell) {
   return html`<small class="quality">${cell.status}</small>`;
@@ -51,6 +52,7 @@ function tradeoffs(r, s) {
     const shared = Object.keys(r.rows).filter(k => metrics[k].direction && r.options.every(x => r.rows[k][x.id]
       .value !== null) && (!['commute', 'trip', 'time', 'price', 'ssd'].includes(k) || r.mode === 'demo' || s
       .comparable[k]));
+    shared.sort((a,b)=>(s.weights[b]||0)-(s.weights[a]||0));
     const notes = shared.flatMap(k => {
       const v = r.rows[k][o.id].value,
         others = r.options.filter(x => x !== o).map(x => r.rows[k][x.id].value);
@@ -67,43 +69,41 @@ function tradeoffs(r, s) {
 
 function ranking(r, s) {
   const result = score(r, s);
-  return html`<div class="verdict"><p class="eyebrow">Personal fit estimate</p><h2>${result.title}</h2><p>${result.reason}</p><div class="scorelist">${result.ranked.map(x=>html`<div><div><b>${x.name}</b><span>${x.state==='Eligible'?'':x.state+' · '}${x.score===null?'Unscored':number(Math.round(x.score))+' / 100'}</span></div><meter min="0" max="100" value="${x.score??0}" aria-label="${x.name} fit estimate"></meter></div>`)}</div><p class="fine">${result.comparable.length? 'Based on '+result.comparable.map(k=>metrics[k].label.toLowerCase()).join(', ')+'.':'No shared, weighted measurements are available.'}</p></div>`;
+  return html`<div class="verdict"><p class="eyebrow">Personal fit estimate</p><h2>${result.title}</h2><p>${result.reason}</p><div class="scorelist">${result.ranked.map(x=>html`<div><div><b>${x.name}</b><span>${x.state==='Eligible'?'':x.state+' · '}${x.score===null?'Unscored':number(Math.round(x.score))+' / 100'}</span></div>${x.score===null?'':html`<meter min="0" max="100" value="${x.score??0}" aria-label="${x.name} fit estimate"></meter>`}</div>`)}</div><p class="fine">${result.comparable.length? 'Based on '+result.comparable.map(k=>metrics[k].label.toLowerCase()).join(', ')+'.':'No shared, weighted measurements are available.'}</p></div>`;
 }
 
+function valueNote(r,s) {
+  const value = practicalValue(r,s,priceKey(r.profile),valueFor);
+  return value ? html`<section class="panel"><h3>Value for your use</h3><p>${value.text} ${value.refs.map(sourceButton)}</p></section>` : '';
+}
+function researchFindings(r) {
+  const findings = r.findings || [];
+  const tests = r.pairedTests || [];
+  if (!findings.length && !tests.length) return '';
+  const selected = r.options.flatMap(o=>['Independent test','Review observation','Owner experience'].flatMap(kind=>
+    findings.filter(f=>f.optionId===o.id && f.kind===kind).slice(0,1)));
+  return html`<section><h2 class="subhead">What people found in use</h2>
+    ${tests.map(group=>html`<p><b>${group[0].test}</b> · ${group.map(m=>html`<span>${r.options.find(o=>o.id===m.optionId)?.name}: ${m.value} ${m.unit} ${sourceButton(m.sourceId)} </span>`)}</p>`)}
+    <ul class="findings">${selected.map(f=>html`<li><b>${r.options.find(o=>o.id===f.optionId)?.name}</b> · ${f.kind}. ${f.quote} ${sourceButton(f.sourceId)}</li>`)}</ul></section>`;
+}
 function overview(r, s) {
-  return html`<section class="overviewgrid">${ranking(r,s)}<aside class="panel record"><p class="eyebrow">Research record</p><div><strong>${r.sources.length}</strong><span>Sources retained</span></div><div><strong>${r.options.length}</strong><span>Options compared</span></div><div><b>${prettyDate(r.date)}</b><span>Report date</span></div></aside></section>${r.allowance?html`<details class="preferences"><summary>Private testing allowance at the time of research</summary>${allowanceView(r.allowance)}</details>`:''}${r.context?html`<div class="noteline"><b>Your goals and preferences</b><p>${r.context}</p></div>`:''}<h2 class="subhead">Strengths and trade-offs</h2><div class="cards">${tradeoffs(r,s)}</div><h2 class="subhead">Limits of this comparison</h2><ul class="notes">${r.warnings.map(w=>html`<li>${w}</li>`)}<li>Unknown and conflicting values are excluded from the fit estimate. Preferences in your notes can be reflected in the priority controls.</li></ul>`;
+  return html`<section class="overviewgrid">${ranking(r,s)}<aside class="panel record"><p class="eyebrow">Research record</p><div><strong>${r.sources.length}</strong><span>Sources retained</span></div><div><strong>${r.options.length}</strong><span>Options compared</span></div><div><b>${prettyDate(r.date)}</b><span>Report date</span></div></aside></section>${r.allowance?html`<details class="preferences"><summary>Private testing allowance at the time of research</summary>${allowanceView(r.allowance)}</details>`:''}${r.context?html`<div class="noteline"><b>Your goals and preferences</b><p>${r.context}</p></div>`:''}${valueNote(r,s)}${researchFindings(r)}<h2 class="subhead">Strengths and trade-offs</h2><div class="cards">${tradeoffs(r,s)}</div><h2 class="subhead">Limits of this comparison</h2><ul class="notes">${r.warnings.map(w=>html`<li>${w}</li>`)}<li>Unknown and conflicting values are excluded from the fit estimate. Review the suggested weights in Your priorities.</li></ul>`;
 }
 
 function comparison(r) {
-  return html`<h2>Side by side.</h2><p class="lede">Each value links to the statement that supports it.</p><div class="tablewrap" tabindex="0" aria-label="Scrollable comparison table"><table><thead><tr><th scope="col">Criterion</th>${r.options.map(o=>html`<th scope="col">${o.name}</th>`)}</tr></thead><tbody>${Object.entries(r.rows).map(([k,row])=>html`<tr><th scope="row">${metrics[k].label}<small>${metrics[k].basis}</small></th>${r.options.map(o=>{const cell=row[o.id];return html`<td><b>${cell.value===null?cell.status==='Conflict'?'Conflicting values':'Unknown':format(k,cell.value)}</b>${quality(cell)}${refs(cell)}</td>`;})}</tr>`)}</tbody></table></div>`;
-}
-
-function perspective(s) {
-  if (s.category === 'Independent review') return /we (?:measured|tested)|in our (?:tests|testing)|our measurements/i.test(s
-    .excerpt) ? 'Reviewer-reported test' : 'Review excerpt · method unconfirmed';
-  const positive = /\b(?:like|love|benefit|helpful|convenient|easy|comfortable)\b/i.test(s.excerpt);
-  const negative = /\b(?:complaint|issue|problem|uncomfortable|difficult|but|however|winter)\b/i.test(s.excerpt);
-  return positive && negative ? 'Benefit and concern' : negative ? 'Concern or limitation' : positive ? 'Reported benefit' :
-    'Individual account';
+  return html`<h2>Side by side.</h2><p class="lede">Each value links to the statement that supports it.</p><div class="tablewrap" tabindex="0" aria-label="Scrollable comparison table"><table><thead><tr><th scope="col">Criterion</th>${r.options.map(o=>html`<th scope="col">${o.name}</th>`)}</tr></thead><tbody>${Object.entries(r.rows).map(([k,row])=>html`<tr><th scope="row">${metrics[k].label}<small>${metrics[k].basis}</small></th>${r.options.map(o=>{const cell=row[o.id];return html`<td><b>${cell.value===null?cell.status==='Conflict'?'Conflicting values':'Unknown':format(k,cell.value)}</b>${cell.configurations?.length ? html`<small>Storage options: ${cell.configurations.join(', ')} GB</small>` : ''}${quality(cell)}${refs(cell)}</td>`;})}</tr>`)}</tbody></table></div>`;
 }
 
 function experiences(r) {
-  const groups = [
-    ['Individual experiences', ['Community', 'Sample experience'],
-      'These excerpts describe individual experiences. A single report cannot establish how common an issue is.'
-    ],
-    ['Independent research', ['Independent review'],
-      'Review excerpts retain their original context. Only a clearly identified test method can support a measured comparison.'
-    ]
-  ];
-  return html`${groups.map(([name,cats,note])=>{const items=r.sources.filter(s=>cats.includes(s.category));return html`<section class="reportsection"><h2>${name}</h2><p class="lede">${note}</p>${items.length?html`<div class="cards">${items.map(s=>html`<article class="panel"><small>${r.options.find(o=>o.id===s.optionId)?.name} · ${s.category}</small><h3>${perspective(s)}</h3><p>${s.title}</p><blockquote>${s.excerpt}</blockquote>${sourceButton(s.id)}</article>`)}</div>`:html`<p class="empty">No matching sources in this report.</p>`}</section>`;})}`;
+  const items = r.findings || [];
+  const sample = r.sources.filter(s=>s.category==='Sample experience');
+  return html`${['Owner experience','Independent test','Review observation'].map(kind=>html`<section class="reportsection"><h2>${kind}</h2>${kind==='Owner experience'?html`<p>Each account reflects one person's experience.</p>`:''}${items.some(f=>f.kind===kind)?items.filter(f=>f.kind===kind).map(f=>html`<article class="panel"><h3>${r.options.find(o=>o.id===f.optionId)?.name}</h3><p>${f.quote} ${sourceButton(f.sourceId)}</p></article>`):html`<p>No matching sources with a checked observation.</p>`}</section>`)}${sample.map(s=>html`<p>${s.title} · ${s.excerpt} ${sourceButton(s.id)}</p>`)}`;
 }
-
 function evidence(r) {
   const groups = [...new Set(r.sources.map(s => s.category))];
   return html`<h2>Sources and evidence.</h2><p class="lede">Inspect the excerpt, where it came from, and what it supports.</p>${r.highlights?.length?html`<p>AI-selected reading order · ${r.highlights.map(sourceButton)}</p>`:''}${!groups.length?html`<p class="empty">No exact-match sources were retained. Try a more specific name or add a reviewed document.</p>`:''}${groups.map(g=>html`<section class="reportsection"><h3>${g}</h3>${r.sources.filter(s=>s.category===g).map(s=>{
  const uses=Object.entries(r.rows).flatMap(([key,row])=>row[s.optionId].claims.filter(c=>c.sourceId===s.id).map(c=>html`<li><b>${metrics[key].label}</b> · “${c.quote}”<small>${row[s.optionId].status} · ${row[s.optionId].reason}</small></li>`));
- return html`<article class="source" id="source-${s.id}" tabindex="-1"><div class="sourcetitle"><span class="sourceid">${s.id.toUpperCase()}</span><h4>${s.title}</h4></div><p class="fine">${r.options.find(o=>o.id===s.optionId)?.name} · Retrieved ${prettyDate(s.retrieved)} · ${s.published?'Published '+s.published:'Publication date unknown'}</p><blockquote>${s.excerpt}</blockquote>${uses.length?html`<details><summary>Supported measurements (${uses.length})</summary><ul class="findings">${uses}</ul></details>`:html`<p class="fine">Context only. No scored measurement uses this excerpt.</p>`}${publicURL(s.url)?html`<a class="textlink" href="${publicURL(s.url)}" target="_blank" rel="noopener noreferrer">Open original source ↗</a>`:''}</article>`;})}</section>`)}`;
+ return html`<article class="source" id="source-${s.id}" tabindex="-1"><div class="sourcetitle"><span class="sourceid">${s.id.toUpperCase()}</span><h4>${s.title}</h4></div><p class="fine">${r.options.find(o=>o.id===s.optionId)?.name} · Retrieved ${prettyDate(s.retrieved)} · ${s.published?'Published '+s.published:'Publication date unknown'}</p><details><summary>Original evidence</summary><blockquote>${s.excerpt}</blockquote></details>${uses.length?html`<details><summary>Supported measurements (${uses.length})</summary><ul class="findings">${uses}</ul></details>`:html`<p class="fine">Context only. No scored measurement uses this excerpt.</p>`}${publicURL(s.url)?html`<a class="textlink" href="${publicURL(s.url)}" target="_blank" rel="noopener noreferrer">Open original source ↗</a>`:''}</article>`;})}</section>`)}`;
 }
 
 function priorities(r, s) {
@@ -117,7 +117,7 @@ function priorities(r, s) {
 
 function whatif(r, s) {
   const k = priceKey(r.profile);
-  return html`<div class="reportcols"><section><h2>What if things change?</h2><p class="lede">Try your own assumptions. The original source values stay visible in Comparison.</p><label>Time horizon (months)<input type="number" data-setting="months" min="1" max="120" step="1" value="${s.months}"></label><label>Maximum ${metrics[k].label.toLowerCase()} (USD)<input type="number" data-setting="budget" min="0" max="10000000" step=".01" placeholder="No limit" value="${s.budget??''}"></label>${r.options.map(o=>html`<fieldset class="optionbox"><legend>${o.name}</legend><label>Change to ${metrics[k].label.toLowerCase()} (USD)<input type="number" data-group="adjustments" data-id="${o.id}" min="-1000000" max="1000000" step=".01" value="${s.adjustments[o.id]||0}"></label><label>Additional monthly costs (USD)<input type="number" min="0" max="100000" step=".01" data-group="extraMonthly" data-id="${o.id}" value="${s.extraMonthly[o.id]||0}"></label><label>Additional one-time costs (USD)<input type="number" min="0" max="1000000" step=".01" data-group="extraUpfront" data-id="${o.id}" value="${s.extraUpfront[o.id]||0}"></label></fieldset>`)}<label class="check"><input type="checkbox" data-totals="true" ${s.compareTotals?'checked':''}> Include this total in my fit estimate. I have checked the cost assumptions for every option.</label><small>Uses an importance of three. Change the time horizon to test how one-time and monthly costs compare.</small><br><button class="quiet" id="reset">Reset scenario</button></section><aside><div id="costs" aria-live="polite">${costs(r,s)}</div><div id="results" aria-live="polite">${ranking(r,s)}</div></aside></div>`;
+  return html`<div class="reportcols"><section><h2>What if things change?</h2><p class="lede">Try your own assumptions. The original source values stay visible in Comparison.</p><label>Time horizon (months)<input type="number" data-setting="months" min="1" max="120" step="1" value="${s.months}"></label><label>Maximum ${metrics[k].label.toLowerCase()} (USD)<input type="number" data-setting="budget" min="0" max="10000000" step=".01" placeholder="No limit" value="${s.budget??''}"></label>${r.options.map(o=>html`<fieldset class="optionbox"><legend>${o.name}</legend><label>Hypothetical ${metrics[k].label.toLowerCase()} (USD)<input type="number" data-group="assumedPrices" data-id="${o.id}" min="0" max="10000000" step=".01" placeholder="Use researched price" value="${s.assumedPrices?.[o.id]??''}"></label><label>Change to ${metrics[k].label.toLowerCase()} (USD)<input type="number" data-group="adjustments" data-id="${o.id}" min="-1000000" max="1000000" step=".01" value="${s.adjustments[o.id]||0}"></label><label>Additional monthly costs (USD)<input type="number" min="0" max="100000" step=".01" data-group="extraMonthly" data-id="${o.id}" value="${s.extraMonthly[o.id]||0}"></label><label>Additional one-time costs (USD)<input type="number" min="0" max="1000000" step=".01" data-group="extraUpfront" data-id="${o.id}" value="${s.extraUpfront[o.id]||0}"></label></fieldset>`)}<label class="check"><input type="checkbox" data-match="${k}" ${s.comparable[k]?'checked':''}> These prices cover equivalent configurations and conditions.</label><label class="check"><input type="checkbox" data-totals="true"  ${s.compareTotals?'checked':''}> Include this total in my fit estimate. I have checked the cost assumptions for every option.</label><small>Uses an importance of three. Change the time horizon to test how one-time and monthly costs compare.</small><br><button class="quiet" id="reset">Reset scenario</button></section><aside><div id="costs" aria-live="polite">${costs(r,s)}${valueNote(r,s)}</div><div id="results" aria-live="polite">${ranking(r,s)}</div></aside></div>`;
 }
 
 function costs(r, s) {
@@ -142,7 +142,7 @@ export function renderReport(r, s, tab, base, go, refresh) {
     const results = main.querySelector('#results');
     if (results) mount(results, ranking(r, s));
     const panel = main.querySelector('#costs');
-    if (panel) mount(panel, costs(r, s));
+    if (panel) mount(panel, html`${costs(r,s)}${valueNote(r,s)}`);
     main.querySelector('#save-status').textContent = 'Changes apply to this open report. Save to keep them.';
   }
   main.querySelector('#reportbody').oninput = e => {
@@ -165,7 +165,11 @@ export function renderReport(r, s, tab, base, go, refresh) {
     } else if (d.setting || d.group) {
       if (!el.validity.valid || (!el.value && d.setting === 'months')) return;
       const val = Number(el.value);
-      if (d.group) s[d.group][d.id] = val;
+      if (d.group) {
+        s[d.group] ??= {};
+        if (el.value==='') delete s[d.group][d.id];
+        else s[d.group][d.id]=val;
+      }
       else s[d.setting] = el.value === '' ? null : val;
     } else return;
     update();
@@ -182,7 +186,8 @@ export function renderReport(r, s, tab, base, go, refresh) {
   const reset = main.querySelector('#reset');
   if (reset) reset.onclick = () => {
     const defaults = defaultSettings(r);
-    for (const key of ['months', 'adjustments', 'extraMonthly', 'extraUpfront', 'budget']) s[key] = defaults[key];
+    for (const key of ['months', 'assumedPrices', 'adjustments', 'extraMonthly', 'extraUpfront', 'budget']) s[key] = defaults[key];
+    delete s.comparable[priceKey(r.profile)];
     s.compareTotals = false;
     s.weights.total = 0;
     renderReport(r, s, tab, base, go, refresh);

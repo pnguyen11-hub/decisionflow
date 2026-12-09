@@ -1,3 +1,4 @@
+import { analyze } from './analysis.js';
 import {
   profileFor,
   highStakes,
@@ -7,17 +8,17 @@ import {
   evaluate
 } from '../public/lib/evidence.js';
 import {
-  collect,
+  collect, alreadyCovered, checkSourceDates,
   searchPlan
 } from './sources.js';
 import {
-  selectHighlights, ResearchError
+  ResearchError
 } from './providers.js';
 export async function research({
   options,
   profile = profileFor(options.map(o => o.name)),
   search,
-  ai,
+  ai, cache,
   emit = () => {},
   now = new Date().toISOString()
 }) {
@@ -32,8 +33,10 @@ export async function research({
     total: plan.length
   });
   for (const [i, job] of plan.entries()) {
+    if (alreadyCovered(job,sources)) continue;
     try {
-      collect(await search(job), job.option, now, sources);
+      const hit = await search(job);
+      collect(Array.isArray(hit) ? hit : hit.results, job.option, hit.retrieved || now, sources);
     } catch (e) {
       if (!sources.length) throw e;
       if (e.status === 429) {
@@ -49,15 +52,16 @@ export async function research({
       total: plan.length
     });
   }
+  checkSourceDates(sources);
   emit({
     stage: 'Checked sources and option versions',
     sources: sources.length
   });
-  const rows = evaluate(options, profile, sources, now);
+  const analysis = await analyze(sources,options,profile,ai,cache,warnings);
+  const rows = evaluate(options, profile, sources, now, analysis.facts);
   emit({
     stage: 'Checked measurements and conflicts'
   });
-  const highlights = await selectHighlights(sources, ai, warnings);
   emit({
     stage: 'Prepared report'
   });
@@ -71,7 +75,7 @@ export async function research({
     sources,
     rows,
     warnings,
-    highlights,
+    ...analysis,
     title: options.map(o => o.name).join(' vs '),
     highStakes: highStakes(options.map(o => o.name).join(' '))
   };

@@ -15,7 +15,7 @@ import {
 } from '../src/worker.js';
 import { PrivateUsage, limitMessage } from './private-usage.js';
 import {
-  tavily,
+  tavily, beforeDispatchFailure,
   ResearchError
 } from '../src/providers.js';
 
@@ -55,10 +55,12 @@ export async function freeSearchBudget(config, count, call = fetch, snapshot = {
       label: 'Tavily account credits', limit: account.plan_limit,
       remaining: Math.max(0, account.plan_limit - account.plan_usage), checkedAt: new Date().toISOString()
     };
+    const date = new Date(snapshot.tavily.checkedAt);
+    snapshot.tavily.resetAt = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth()+1, 1)).toISOString();
     delete snapshot.tavilyKey;
     if (key?.limit != null) snapshot.tavilyKey = {
       label: 'Tavily key credits', limit: key.limit, remaining: Math.max(0, key.limit - key.usage),
-      checkedAt: snapshot.tavily.checkedAt
+      resetAt:snapshot.tavily.resetAt, checkedAt: snapshot.tavily.checkedAt
     };
     const short = [snapshot.tavily, snapshot.tavilyKey].find(item => item && item.remaining < count);
     if (short) return problem(short.label + ': ' + short.remaining + ' of ' + short.limit +
@@ -82,14 +84,18 @@ export async function privateResearch(body, config, {
     return problem('Connect Tavily and Workers AI in Preview.command to start private web research.', 503);
   const ledger = new PrivateUsage(config.DECISIONFLOW_USAGE_DB);
   const localCode = randomUUID();
-  const providerSnapshot = {};
+  const snapshotKey = 'last-free-allowance';
+  const providerSnapshot = ledger.cache({op:'get', key:snapshotKey}).value || {};
+  async function checkFree(count) {
+    const failed = await freeSearchBudget(config, count, call, providerSnapshot);
+    if (providerSnapshot.tavily) ledger.cache({op:'put', key:snapshotKey, value:providerSnapshot});
+    return failed;
+  }
   const getAllowance = () => ({ ...ledger.change().allowance, ...providerSnapshot });
   let payload;
   try { payload = JSON.parse(body); } catch {}
   if (payload?.action === 'allowance' && Object.keys(payload).length === 1) {
     stats.statusOnly = true;
-    const failed = await freeSearchBudget(config, 0, call, providerSnapshot);
-    if (failed) return problem((await failed.json()).error, failed.status, { allowance: getAllowance() });
     return Response.json({ allowance: getAllowance() });
   }
   const env = {
@@ -99,28 +105,31 @@ export async function privateResearch(body, config, {
       idFromName: name => name,
       get: () => ({
         async fetch(url, init) {
-          const { count } = JSON.parse(init.body);
-          const failed = await freeSearchBudget(config, count, call, providerSnapshot);
-          if (failed) {
-            return problem((await failed.json()).error, failed.status, { allowance: getAllowance() });
+          const msg = JSON.parse(init.body);
+          if (url.endsWith('/cache')) return Response.json(ledger.cache(msg));
+          if (url.endsWith('/refund')) {
+            ledger.refund(msg.charged);
+            return Response.json({ok:true});
           }
-          const needed = { month: count, day: count, window: 1 };
-          const start = ledger.change(needed, { window: 1 });
+          const {count,phase} = msg;
+          if (phase === 'start') {
+            const failed = await checkFree(count);
+            if (failed) return problem((await failed.json()).error, failed.status, {allowance:getAllowance()});
+          }
+          const needed = phase === 'start' ? {month:count,day:count,window:1} :
+            phase === 'ai' ? {ai:1} : {month:1,day:1};
+          const start = ledger.change(needed, phase === 'start' ? {window:1} : needed);
           if (start.blocked.length) {
             stats.blockedBy = start.blocked;
-            return problem(limitMessage(start, needed), 429, {
-              allowance: { ...start.allowance, ...providerSnapshot }, blockedBy: start.blocked
-            });
+            return problem(limitMessage(start, needed), 429, {allowance:getAllowance(),blockedBy:start.blocked});
           }
-          return Response.json({ ok: true, ai: true });
+          return Response.json({ok:true,charged:start.charged});
         }
       })
     },
     AI: {
       async run(model, input) {
         if (model !== modelName) throw Error('Unsupported model');
-        const ai = ledger.change({ ai: 1 }, { ai: 1 });
-        if (ai.blocked.length) throw new ResearchError(limitMessage(ai, { ai: 1 }), 429);
         const reply = await call('https://api.cloudflare.com/client/v4/accounts/' + config.CLOUDFLARE_ACCOUNT_ID + '/ai/run/' + model, {
           method: 'POST',
           redirect: 'error',
@@ -130,10 +139,9 @@ export async function privateResearch(body, config, {
             'Content-Type': 'application/json'
           },
           body: JSON.stringify(input)
-        });
-        if ([400, 401, 403, 404, 422, 429].includes(reply.status)) ledger.refund(ai.charged);
-        if (reply.status === 401 || reply.status === 403) throw new ResearchError('Workers AI rejected the local connection. Check the account ID and inference token in Preview.command --setup.', 503);
-        if (reply.status === 429) throw new ResearchError('Workers AI reached its limit. The sourced comparison is available.', 429);
+        }).catch(error => { throw Object.assign(Error('AI could not be reached.'), {rejectedBeforeSearch:beforeDispatchFailure(error),notDispatched:beforeDispatchFailure(error)}); });
+        if ([400,401,403,404,422,429].includes(reply.status))
+          throw Object.assign(new ResearchError('Workers AI rejected the request. The sourced comparison is available.', reply.status === 429 ? 429 : 503), {rejectedBeforeSearch:true});
         if (!reply.ok) throw Error('AI unavailable');
         const data = await reply.json();
         if (data.success !== true) throw Error('AI unavailable');
@@ -143,20 +151,12 @@ export async function privateResearch(body, config, {
     }
   };
   const worker = createWorker(async (job, env) => {
-    const needed = { month: 1, day: 1 };
-    const searchCharge = ledger.change(needed, needed);
-    if (searchCharge.blocked.length) throw new ResearchError(limitMessage(searchCharge, needed), 429);
-    try {
-      const results = await search(job, env);
-      stats.searches++;
-      return results;
-    } catch (error) {
-      if (error.rejectedBeforeSearch === true) ledger.refund(searchCharge.charged);
-      throw error;
-    }
+    const results = await search(job, env);
+    stats.searches++;
+    return results;
   }, {
     async getAllowance() {
-      if (stats.searches) await freeSearchBudget(config, 0, call, providerSnapshot);
+      if (stats.searches) await checkFree(0);
       try { return getAllowance(); } catch { return { ...providerSnapshot }; }
     },
     reportReady(report) {

@@ -1,3 +1,5 @@
+import { blocks, fieldValue, storageChoices } from './grounding.js';
+import { otherModel } from './identity.js';
 import {
   criteriaFor, iPhoneModelsIn
 } from './domain.js';
@@ -64,7 +66,7 @@ export function readValue(key, quote) {
 }
 export function validateClaim(candidate, sources) {
   const src = sources.find(s => s.id === candidate.sourceId && s.optionId === candidate.optionId);
-  if (!src || !['Official', 'Provided website', 'Marketplace', 'User document', 'Sample listing'].includes(src.category))
+  if (!src || (src.model && otherModel(src.excerpt,src.model)) || !['Official', 'Provided website', 'Marketplace', 'User document', 'Sample listing'].includes(src.category))
     return false;
   if (['web','video','playback','streamed','listening','runtime','thunderbolt','ssd'].includes(candidate.key) && src.category !== 'Official') return false;
   if (src.category === 'Marketplace' && !['price', 'rent', 'area', 'deposit', 'monthly', 'lease'].includes(candidate.key))
@@ -82,18 +84,19 @@ export function validateClaim(candidate, sources) {
   const optionsInText = new Set(src.excerpt.match(/MacBook\s+(?:Air|Pro)/ig)?.map(s => s.toLowerCase()));
   if (optionsInText.size > 1 || (/\bM\d\b/i.test(src.title || '') && /\bM\d\s+(?:Pro|Max)\b/i.test(src.excerpt) && !
       /\bM\d\s+(?:Pro|Max)\b/i.test(src.title || ''))) return false;
-  return statements(src.excerpt).includes(candidate.quote) && readValue(candidate.key, candidate.quote) === candidate
-    .value && Number.isFinite(candidate.value);
+  if (typeof candidate.quote !== 'string' || !candidate.quote || !src.excerpt.includes(candidate.quote)) return false;
+  const exact = statements(src.excerpt).includes(candidate.quote) || blocks(src.excerpt).includes(candidate.quote);
+  return exact && fieldValue(candidate.key,candidate.quote,src.category==='Official',readValue,candidate.extracted) === candidate.value && Number.isFinite(candidate.value);
 }
-export function evaluate(options, profile, sources, now) {
+export function evaluate(options, profile, sources, now, extracted=[]) {
   const rows = {};
   for (const key of criteriaFor(profile,options.map(o=>o.name))) {
     rows[key] = {};
     for (const option of options) {
       const claims = [];
       for (const s of sources.filter(s => s.optionId === option.id)) {
-        for (const quote of statements(s.excerpt)) {
-          const value = readValue(key, quote);
+        for (const quote of new Set([...statements(s.excerpt),...blocks(s.excerpt)])) {
+          const value = fieldValue(key,quote,s.category==='Official',readValue);
           const claim = {
             key,
             optionId: option.id,
@@ -104,6 +107,13 @@ export function evaluate(options, profile, sources, now) {
           if (value !== null && validateClaim(claim, sources)) claims.push(claim);
         }
       }
+      for (const proposal of extracted) {
+        if (proposal?.key!==key || proposal.optionId!==option.id) continue;
+        const claim = {...proposal, extracted:true};
+        if (validateClaim(claim,sources) && !claims.some(c=>c.sourceId===claim.sourceId && c.quote===claim.quote)) claims.push(claim);
+      }
+      const official = claims.filter(c=>sources.find(s=>s.id===c.sourceId)?.category==='Official');
+      if (official.length && !['price','rent','monthly','trip','deposit','upfront'].includes(key)) claims.splice(0,claims.length,...official);
       const values = new Set(claims.map(c => c.value));
       let status = 'Unknown',
         reason = 'No matching statement with the required units.',
@@ -129,8 +139,20 @@ export function evaluate(options, profile, sources, now) {
           'A matching, labeled value from a listing or submitted source.';
         if (dated && !onlySample) value = null;
       }
+      const configurationClaims=[];
+      if(key==='capacity') {
+        for(const src of sources.filter(s=>s.optionId===option.id && s.category==='Official' && !otherModel(s.excerpt,option.name))) {
+          for(const quote of new Set([...statements(src.excerpt),...blocks(src.excerpt)])) {
+            if(!src.excerpt.includes(quote) || /ignore (all|previous)|outdated|wrong model|incorrect/i.test(src.excerpt)) continue;
+            const sizes=storageChoices(quote);
+            if(sizes.length>1) configurationClaims.push({sourceId:src.id,quote,sizes});
+          }
+        }
+      }
+      const lists=new Set(configurationClaims.map(c=>JSON.stringify(c.sizes)));
       rows[key][option.id] = {
         status,
+        ...(key==='capacity' && {configurations:lists.size===1?configurationClaims[0].sizes:[],configurationClaims}),
         value,
         claims,
         reason

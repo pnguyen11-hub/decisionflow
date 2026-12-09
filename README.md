@@ -6,7 +6,7 @@ A research workspace for comparing two to four options. Enter two names to searc
 
 On this Mac, double-click **Preview.command**. On the first launch, Terminal asks you to connect Tavily and Cloudflare Workers AI. Use a Tavily Free account with pay-as-you-go off and a Workers Free account. Enter the Tavily API key, Cloudflare account ID and account-scoped Workers AI API token in the hidden prompts. The launcher can remember this connection in Mac Keychain. Use **Workers AI > Use REST API** in the Cloudflare dashboard for the token and account ID. The production Worker’s existing encrypted secrets and bindings stay in Cloudflare.
 
-The launcher opens a one-use sign-in link on 127.0.0.1. In that browser, enter two names such as **iPhone 15** and **iPhone 16**, then click **Research these options**. It automatically searches Tavily and sends matched excerpts to Workers AI for source selection. Click **Review criteria and preferences** first if you want to adjust personal details. Links, files and notes are optional. Manual-only mode appears only when you have added notes. With no provider connection, the app explains the setup step and still offers the labeled sample. The launcher uses port 4174 if the old preview already occupies port 4173. Each port has its own browser library.
+The launcher opens a one-use sign-in link on 127.0.0.1. In that browser, enter two names such as **iPhone 15** and **iPhone 16**, then choose **Review criteria and cost**. Enter goals or deal-breakers if you wish. The final **Research these options** button shows the maximum cost above it. Only activating that button starts a run. Enter, navigation, preference edits and refresh do not start research. Links, files and notes are optional. Manual-only mode appears only when you have added notes. With no provider connection, the app explains the setup step and still offers the labeled sample. The launcher uses port 4174 if the old preview already occupies port 4173. Each port has its own browser library.
 
 [Open Tavily](https://app.tavily.com/) · [Cloudflare account and token instructions](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
 
@@ -24,7 +24,7 @@ Text PDFs, PNGs and JPEGs are processed in the browser using locally served asse
 ## Working features
 
 - Phone, tablet, laptop, headphone, smartwatch, TV, housing, transport, service and general comparisons. The app selects criteria from the option names. Mixed electronics share cost and weight. Base M4 MacBook comparisons include Thunderbolt 4 and separate web and streaming battery tests. Phone comparisons use display, storage, camera and separate video playback measures.
-- Protected, streamed web research through Tavily, with optional source selection by Workers AI. A separate, public sample works without a key.
+- Protected, streamed web research through Tavily, with cited fact extraction and short findings from Workers AI. A separate, public sample works without a key.
 - Source-linked measurements, excerpt inspection, unknowns, conflicts, community accounts, review findings and budget checks.
 - Weighted priorities, source-linked personal assessments, cost assumptions, and a one-to-120-month time horizon.
 - Local save, reopen, rename, search and delete. The same options and profile can reuse saved web evidence up to seven days old. Refreshing older evidence is an explicit action.
@@ -36,13 +36,13 @@ The Python launcher serves assets from loopback and runs the Node Worker adapter
 
 Before web research, the private adapter checks Tavily’s free plan, remaining account and key credits, and paid overage settings. It pauses if it cannot confirm the free allowance. Setup also requires confirmation of Workers Free. A comparison can make up to eight basic searches and one short AI call.
 
-Private testing allows 120 searches per UTC day, 800 per UTC month, six starts per ten-minute window, and 16 short AI calls per UTC day. Open **Private testing allowance** on the comparison form to see the remaining counts and local reset times. Checking this balance uses no search or AI credits. Tavily’s account and key balances show when they were checked. A report keeps the allowance at the time it was made.
+Private testing allows 120 searches per UTC day, 800 per UTC month, six starts per ten-minute window, and 16 short AI calls per UTC day. Open **Private testing allowance** on the comparison form to see the remaining counts and local reset times. Checking the balance reads local counters and the last provider snapshot. A missing snapshot is labeled. An authorized new search checks the account again. Tavily’s account and key balances show when they were checked. A report keeps the allowance at the time it was made.
 
 Each search or AI call counts when it is sent. A confirmed rejection returns that call’s allowance. If a connection drops after sending, the private counter keeps one call because the provider may have processed it. Unsent calls use no allowance. A comparison that reaches the providers counts as one start, even if it fails. Opening a report or retrying a request already blocked by a budget check costs no starts. Earlier versions’ recorded usage carries forward until its normal reset.
 
 For unattended use, set the server environment variables `TAVILY_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` and `DECISIONFLOW_FREE_ONLY=1` after checking both account plans. Interactive setup uses Mac Keychain if you choose to remember it. To replace that local connection, run `python3 Preview.command --setup`. To forget it, remove the item named `com.decisionflow.private-research.v1` in Keychain Access. No sign-in is needed to view the sample.
 
-A local SQLite file in `~/.decisionflow-private/` holds usage counters across restarts. The optional diagnostic readout in `last-run.json` records a timestamp, HTTP status, successful Tavily calls, whether Workers AI responded, and the number of sources and matched options in a completed report. A local limit refusal also records which counter stopped the request. It contains neither the comparison names nor the provider credentials. The private adapter reports provider connection or quota errors in the page. A failed AI reading order can still leave a usable sourced report.
+A local SQLite file in `~/.decisionflow-private/` holds usage counters, hashed request keys and a bounded seven-day public evidence cache across restarts. The optional diagnostic readout in `last-run.json` records a timestamp, HTTP status, successful Tavily calls, whether Workers AI responded, and the number of sources and matched options in a completed report. A local limit refusal also records which counter stopped the request. It contains neither the comparison names nor the provider credentials. The private adapter reports provider connection or quota errors in the page. An unavailable AI response can still leave a usable sourced report.
 
 ## How the research works
 
@@ -50,8 +50,8 @@ A local SQLite file in `~/.decisionflow-private/` holds usage counters across re
 2. The search plan gives each identifiable option a primary-source search and a review search. Remaining slots can cover community experience and pricing. Each comparison plans at most eight basic searches. Duplicate URLs or repeated excerpts for the same option are retained once.
 3. Each retained source has an option ID, title, category, excerpt, URL, retrieval time and publication date when known. Official, community, marketplace, known review, user-supplied and other sources have distinct labels. A source outside the known publisher list stays visible with a lower level of trust.
 4. A numerical claim needs a supported label, unit and measurement basis in the source excerpt. Its source ID must belong to the option. Web battery and video streaming have separate rows. Optional SSD sizes cannot set base storage. Unknown, mismatched or conflicting values cannot enter the ranking.
-5. The app keeps approach and limits visible. A price without a publication date within 90 days stays out of scoring. A dated user-reviewed entry remains labeled as supplied evidence. AI can select up to three existing source IDs for reading order. It cannot supply figures or write the recommendation.
-6. The client adds any reviewed local notes and computes a report. Unmatched source text remains available to read. Sample sources and resident notes are fictional and are labeled throughout.
+5. The app keeps approach and limits visible. A price without a publication date within 90 days stays out of scoring. A dated user-reviewed entry remains labeled as supplied evidence. Workers AI proposes structured facts, short source observations and independent test results. The engine checks the exact quote, option, unit and measurement basis. Owner comments remain individual accounts. A benchmark pair requires the same publisher, test, unit and recorded conditions.
+6. Before processing, each successful search saves up to four public results, including fuller page text when supplied. Repeated searches use this cache for seven days. Validated analysis can also be reused. The browser keeps the last three public reports for same-option reuse, including when Save report was skipped. The client adds any reviewed local notes and computes a report. Unmatched source text remains available to read. Sample sources and resident notes are fictional and are labeled throughout.
 
 A report stores its version, mode, date, options, sources, per-criterion rows, warnings and context. A row cell contains the value, evidence status, reason and supporting claims. Each claim records its source ID and exact quote. A saved record includes the report and its local settings. Local storage is scoped to this browser and origin. Clearing browser data removes saved records.
 
@@ -63,7 +63,7 @@ A recommendation requires at least half the selected weight to have comparable e
 
 For selected criteria such as commute, price and task time, confirm that the route, configuration or task is equivalent. The optional personal assessment uses the same one-to-five scale across all options and requires a supporting source for each one.
 
-A scenario sums the known purchase or upfront charge, monthly charges times the horizon, and any extra costs entered by the user. Refundable deposits and unspecified costs are excluded. A missing main cost yields an unknown total. An adjustment changes only the scenario. Users can include the total in fit after confirming the assumed cost coverage. The underlying evidence stays available in Comparison.
+A scenario sums the known purchase or upfront charge, monthly charges times the horizon, and any extra costs entered by the user. Refundable deposits and unspecified costs are excluded. A missing main cost yields an unknown total. A scenario can start with a hypothetical price even when the current price is unknown. Assumed prices stay in the scenario. Goals suggest initial weights. Requirements keep a recommendation pending until checked. A value-focused report needs comparable prices. Users can include the total in fit after confirming the assumed cost coverage. The underlying evidence stays available in Comparison.
 
 ## Free use and deployment
 
@@ -71,14 +71,14 @@ The source review found 1,000 free Tavily credits per month, one credit per basi
 
 Official references: [Tavily credits](https://docs.tavily.com/documentation/api-credits), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/), [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
-The Worker uses the existing encrypted bindings `TAVILY_API_KEY`, `DECISIONFLOW_ACCESS_CODE`, and the existing `AI` binding. One SQLite Durable Object, `RESEARCH_USAGE`, reserves the whole plan before any external call. Its checks run in one transaction across Worker instances. Unused reservations from interrupted runs remain charged to the local cap. An unavailable ledger blocks the search. Provider quota errors stop the run. An unavailable AI selection can still yield an evidence report.
+The Worker uses the existing encrypted bindings `TAVILY_API_KEY`, `DECISIONFLOW_ACCESS_CODE`, and the existing `AI` binding. One SQLite Durable Object, `RESEARCH_USAGE`, checks headroom before a run, holds a lock for matching options, and charges individual calls as they are dispatched. A confirmed rejection or a known failure before connecting returns the search allowance. A timeout after dispatch remains counted. The private preview uses the same evidence cache protocol and separate local caps.
 
 | Environment setting | Default maximum |
 | --- | ---: |
 | MONTHLY_SEARCH_CAP | 800 basic searches per UTC month |
 | DAILY_SEARCH_CAP | 24 basic searches per UTC day |
 | TEN_MINUTE_RUN_CAP | 3 authorized runs per fixed 10-minute window |
-| DAILY_AI_CAP | 4 small source-selection calls per UTC day |
+| DAILY_AI_CAP | 4 bounded analysis calls per UTC day |
 
 The settings can lower these ceilings. Zero disables the corresponding allowance. The app makes no automatic background calls. Other applications using the same provider account can use part of its free quota.
 

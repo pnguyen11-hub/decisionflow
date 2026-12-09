@@ -1,3 +1,4 @@
+import { recheckLegacy } from './local-report.js';
 import {profiles, criteriaFor} from './domain.js';
 import {defaultSettings} from './scoring.js';
 
@@ -29,9 +30,10 @@ export function saved(store = localStorage) {
     try {
       const x = JSON.parse(store.getItem(key));
       if (!validReport(x.report) || !object(x.settings)) continue;
+      x.report=recheckLegacy(x.report);
       const defaults=defaultSettings(x.report);
       const settings={...defaults,...x.settings};
-      for(const k of ['weights','ratings','checks','adjustments','extraMonthly','extraUpfront','comparable']){
+      for(const k of ['weights','ratings','checks','assumedPrices','adjustments','extraMonthly','extraUpfront','comparable']){
         if(!object(settings[k]))settings[k]=defaults[k];
       }
       items.push({...x,settings});
@@ -56,11 +58,27 @@ export function remove(id, store = localStorage) {
 }
 
 
+const recentKey = 'df-public-research-v2';
+function publicReports(store) {
+  try {
+    const reports=JSON.parse(store.getItem(recentKey) || '[]');
+    return Array.isArray(reports) ? reports.filter(validReport) : [];
+  } catch { return []; }
+}
+export function rememberEvidence(report,store=localStorage) {
+  if (!validReport(report) || report.mode!=='live' || report.context || report.requirements ||
+    report.sources.some(s=>s.category==='User document')) return;
+  try {
+    const {allowance,...publicReport}=report;
+    store.setItem(recentKey, JSON.stringify([publicReport,...publicReports(store).filter(r=>r.id!==report.id)].slice(0,3)));
+  } catch {} // Server-side evidence remains available if the browser is full.
+}
+
 // Reuse locally saved public web evidence only when the options and profile match.
 export function recentEvidence(options, profile, store = localStorage, now = Date.now()) {
   const signature = os => JSON.stringify(os.map(o => [o.name.trim().toLowerCase(), o.url || '']));
   const key = signature(options);
-  return saved(store).map(x => x.report).find(r => r.mode === 'live' && r.sources.some(s => s.url) && r.profile ===
+  return [...publicReports(store),...saved(store).map(x => x.report)].find(r => r.mode === 'live' && r.sources.some(s => s.url) && r.profile ===
     profile &&
     signature(r.options) === key && Date.parse(r.date) <= now && now - Date.parse(r.date) <= 7 * 86400000);
 }

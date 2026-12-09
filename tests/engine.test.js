@@ -21,9 +21,7 @@ import {
 import {
   research
 } from '../src/research.js';
-import {
-  selectHighlights
-} from '../src/providers.js';
+import {validateAnalysis} from '../src/analysis.js';
 const now = '2026-12-07T00:00:00Z';
 const names = ['MacBook Air 13-inch M4', 'MacBook Pro 14-inch M4'];
 const options = validateOptions(names.map(name => ({
@@ -205,15 +203,7 @@ test('weighted estimates, ties, eligibility, what-if and partial coverage', () =
   assert.match(score(r, s).title, /professional/);
 });
 test('AI cannot introduce claims or invented source IDs', async () => {
-  assert.deepEqual(await selectHighlights([{
-    id: 's1',
-    title: 'Title',
-    excerpt: 'Text'
-  }], {
-    run: async () => ({
-      response: '["invented","s1","s1"]'
-    })
-  }), ['s1']);
+  assert.deepEqual(validateAnalysis({highlights:['invented','s1','s1']},[{id:'s1',excerpt:'Text'}],[]).highlights,['s1']);
 });
 
 test('base phones cannot borrow premium-edition data; community pages on a brand domain stay anecdotes', async () => {

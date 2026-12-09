@@ -1,3 +1,4 @@
+import { cacheOperation } from '../src/cache.js';
 // The private preview and older launchers share the same durable counters.
 import { DatabaseSync } from 'node:sqlite';
 
@@ -11,6 +12,20 @@ export class PrivateUsage {
   constructor(file, clock = Date.now) {
     this.file = file;
     this.clock = clock;
+  }
+
+  cache(msg) {
+    const db = new DatabaseSync(this.file);
+    try {
+      db.exec('PRAGMA busy_timeout=4000');
+      db.exec('BEGIN IMMEDIATE');
+      const result = cacheOperation((query,...params) => {
+        const statement = db.prepare(query);
+        return query.startsWith('SELECT') ? statement.all(...params) : statement.run(...params);
+      }, msg, this.clock());
+      db.exec('COMMIT');
+      return result;
+    } finally { db.close(); }
   }
 
   // Check headroom and debit in a single write transaction across all preview processes.

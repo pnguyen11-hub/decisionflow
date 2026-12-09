@@ -6,6 +6,7 @@ import runpy
 import socket
 import tempfile
 import threading
+import uuid
 import unittest
 from types import SimpleNamespace
 
@@ -65,7 +66,7 @@ class PrivateHTTP(unittest.TestCase):
             body
             if body is not None
             else json.dumps(
-                {"options": [{"name": "iPhone 15"}, {"name": "iPhone 16"}]}
+                {"action":"research","requestId":str(uuid.uuid4()),"options": [{"name": "iPhone 15"}, {"name": "iPhone 16"}]}
             ).encode()
         )
         headers = {
@@ -111,9 +112,12 @@ class PrivateHTTP(unittest.TestCase):
             self.assertEqual(self.post(changes)[0], 403)
         self.assertEqual(self.post({"Content-Length": "4097"})[0], 413)
         self.assertEqual(self.post({"Content-Type": "text/plain"})[0], 415)
-        for _ in range(6):
-            self.assertEqual(self.post()[0], 200)
-        status, _, body = self.post()
+        def different_run(i):
+            return self.post(body=json.dumps({"action":"research","requestId":str(uuid.uuid4()),
+                "options":[{"name":f"Elm Apartment {i}"},{"name":f"Oak Apartment {i}"}]}).encode())
+        for i in range(6):
+            self.assertEqual(different_run(i)[0], 200)
+        status, _, body = different_run(7)
         self.assertEqual(status, 429)
         self.assertEqual(json.loads(body)["blockedBy"], ["window"])
 
@@ -127,7 +131,7 @@ class PrivateHTTP(unittest.TestCase):
             info = json.loads(body)["allowance"]
             self.assertEqual(info["day"]["remaining"], 120)
             self.assertEqual(info["window"]["remaining"], 6)
-            self.assertEqual(info["tavily"]["remaining"], 1000)
+            self.assertNotIn("tavily", info)
         self.assertFalse((Path(self.tmp.name) / "last-run.json").exists())
 
     def test_missing_connection(self):

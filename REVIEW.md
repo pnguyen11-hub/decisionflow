@@ -1,6 +1,16 @@
 # Development review
 
-## Private research update
+## Research engine verification
+
+The original aggregate receipt showed eight searches, 17 sources, two options and a successful AI response. The old database held counters only. The full unsaved report could not be recovered. The iPhone regression uses reconstructed public specifications. It checks twelve source-backed cells and two unknown current prices. Recent captures can now be reused even if the report tab closes.
+
+The old first screen submitted the second form automatically. The former AI action picked reading-order IDs. Parsing relied on short excerpts and narrow formats. The previous report also accepted a sibling model and a date without evidence on the spec page. The new checks cover the final-button action, duplicate IDs and overlapping requests, evidence recovery after an interrupted search, AI quote validation, model variants, unknown dates, matching test conditions, and hypothetical prices.
+
+Run `npm test` and `python3 tests/private_http.py`. The Chromium research flow uses `python3 tests/research_browser.py` with Playwright and a local Chromium installation. All test provider responses are fixtures. No live comparison was authorized for this revision.
+
+The current build passed 49 Node tests, five private HTTP tests, 45 Chromium checks in Qt WebEngine, and a separate Playwright run through the loopback server. That run verified zero research requests from Enter, refresh, going back, editing goals and synthetic submission. A double click produced one request. It also checked cached evidence after leaving an unsaved report, a $90 assumed premium, source citations and the mobile layout. The browser checks covered the existing light and dark color pairs, focus and keyboard access. Screen reader testing and real-provider behavior on this revision remain open.
+
+## Earlier private research review
 
 The new checks cover two-name web research without links or files, automatic phone and mixed-product criteria, a repeatable private session, both provider adapters, free-plan checks and credit limits that survive process restarts. Five HTTP integration tests send real HTTP messages through the loopback handler over local socket pairs and run the actual Worker subprocess against mocked upstreams. The browser test replays its response and verifies a names-only request and cited report. Run `python3 tests/private_http.py` alongside the existing Node and browser checks.
 
@@ -10,7 +20,7 @@ Quota tests independently cover the former 16-search block, earlier SQLite count
 
 The research engine also processed excerpts from Apple’s published specs. It read the display size (6.1 inches for both phones), weight (171 g and 170 g), main camera (48 MP for both), video playback (up to 20 and 22 hours) and streamed playback (up to 16 and 18 hours). These checks used the source text directly and consumed no provider credits. [iPhone 15 specs](https://support.apple.com/en-us/111831) · [iPhone 16 specs](https://support.apple.com/en-us/121029)
 
-## Executed checks
+## Earlier baseline checks
 
 | Area | Result |
 | --- | --- |

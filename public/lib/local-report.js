@@ -1,9 +1,23 @@
+import { otherModel, matchesOption, confirmedDate } from './identity.js';
+import { publicURL } from './domain.js';
 import {
   evaluate
 } from './evidence.js';
 import {
   highStakes
 } from './domain.js';
+export function recheckLegacy(report) {
+  if (report.mode!=='live' || Array.isArray(report.facts)) return report;
+  const sources=report.sources.flatMap(src=>{
+    if (!src.url || src.category==='User document') return [src];
+    const option=report.options.find(o=>o.id===src.optionId);
+    if (!option || !publicURL(src.url) || !matchesOption(src.title,option.name) ||
+      otherModel(new URL(src.url).pathname,option.name) || otherModel(src.excerpt,option.name)) return [];
+    return [{...src,model:option.name,published:confirmedDate(src.published,src.title,src.category,src.excerpt,report.date)}];
+  });
+  return {...report,sources,rows:evaluate(report.options,report.profile,sources,report.date),
+    highlights:(report.highlights||[]).filter(id=>sources.some(s=>s.id===id))};
+}
 export function attachDetails(report, draft) {
   const sources = [...report.sources];
   for (const [i, o] of report.options.entries()) {
@@ -24,7 +38,7 @@ export function attachDetails(report, draft) {
   return {
     ...report,
     sources,
-    rows: evaluate(report.options, report.profile, sources, report.date),
+    rows: evaluate(report.options, report.profile, sources, report.date, report.facts),
     context,
     requirements,
     highStakes: Boolean(draft.sensitive) || report.highStakes || highStakes([context, requirements, ...sources.filter(s => s

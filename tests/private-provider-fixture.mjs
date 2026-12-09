@@ -26,7 +26,7 @@ globalThis.fetch = async (url, init) => {
     return Response.json({
       success: true,
       result: {
-        response: '["s1","s2"]'
+        response: '{"facts":[],"findings":[],"highlights":["s1","s2"]}'
       }
     });
   throw Error('Unexpected test request');

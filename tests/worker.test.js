@@ -68,7 +68,7 @@ function bindings(extra = {}) {
   return env;
 }
 const request = (body = {
-  options: sampleOptions
+  action:"research", requestId:crypto.randomUUID(), options: sampleOptions
 }, headers = {}, method = 'POST') => new Request('https://app.example/api/research', {
   method,
   headers: {
@@ -142,7 +142,7 @@ test('persistent reservations enforce the cap across Worker instances, including
     calls++;
     return [];
   }).fetch(request(), env)));
-  assert.deepEqual(res.map(x => x.status).sort(), [200, 429, 429]);
+  assert.deepEqual(res.map(x => x.status).sort(), [200, 409, 409]);
   await Promise.all(res.map(r => r.text()));
   assert.equal(calls, 8);
   assert.equal(limits({
@@ -157,7 +157,7 @@ test('AI has a separate ceiling; reading report and priority changes spend nothi
       run: async () => {
         ai++;
         return {
-          response: '["s1"]'
+          response: '{"facts":[],"findings":[],"highlights":["s1"]}'
         };
       }
     }
@@ -173,7 +173,7 @@ test('AI has a separate ceiling; reading report and priority changes spend nothi
     b = await readStream(await w.fetch(request(), env), () => {});
   assert.equal(ai, 1);
   assert.deepEqual(a.highlights, ['s1']);
-  assert.deepEqual(b.highlights, []);
+  assert.deepEqual(b.highlights, ['s1']);
 });
 test('provider error is readable, spent reservations are retained, secrets stay server-side', async () => {
   const env = bindings({
@@ -209,7 +209,7 @@ test('Tavily adapter uses only bounded basic searches at a fixed HTTPS endpoint'
     const data = JSON.parse(opts.body);
     assert.equal(data.search_depth, 'basic');
     assert.equal(data.auto_parameters, false);
-    assert.equal(data.include_raw_content, false);
+    assert.equal(data.include_raw_content, 'markdown');
     assert.equal(data.max_results, 4);
     return Response.json({
       results: []
@@ -228,4 +228,20 @@ test('Tavily adapter uses only bounded basic searches at a fixed HTTPS endpoint'
     query: 'Elm',
     domains: []
   }, {}), /allowance/);
+});
+
+test('known DNS failures cost zero search allowance while an uncertain timeout stays charged', async t=>{
+  const env=bindings();
+  const w=createWorker(tavily);
+  const mock=t.mock.method(globalThis,'fetch',async()=>{throw Object.assign(Error(),{cause:{code:'ENOTFOUND'}})});
+  const attempt=async()=>readStream(await w.fetch(request(),env),()=>{});
+  await assert.rejects(attempt(),/could not be reached/);
+  const stub=env.RESEARCH_USAGE.get('shared-v1');
+  const balance=async n=>(await stub.fetch('https://usage/reserve',{method:'POST',body:JSON.stringify({phase:'start',count:n})})).status;
+  // Lower the ceiling so the next reservation distinguishes one charge from zero.
+  env.MONTHLY_SEARCH_CAP=8;
+  assert.equal(await balance(8),200);
+  mock.mock.mockImplementation(async()=>{throw new DOMException('timeout','TimeoutError')});
+  await assert.rejects(attempt(),/could not be reached/);
+  assert.equal(await balance(8),429);
 });

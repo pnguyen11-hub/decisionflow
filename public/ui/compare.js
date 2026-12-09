@@ -1,3 +1,4 @@
+import { searchPlan } from '../lib/research-plan.js';
 import { allowanceView } from './allowance.js';
 import {
   html,
@@ -20,7 +21,7 @@ import {
   extract
 } from '../lib/files.js';
 import {
-  recentEvidence
+  recentEvidence, rememberEvidence
 } from '../lib/storage.js';
 import {
   readStream,
@@ -93,7 +94,7 @@ export function comparison(onReport, old) {
   function first() {
     identity('Start a comparison');
     mount(main,
-      html`<div class="wrap narrow page">${preamble(1,'What are your options?','Enter two names. DecisionFlow will look up both options and link the evidence it finds.')}<form id="options"><div class="optionlist">${draft.options.map((o,i)=>html`<fieldset class="optionbox" data-index="${i}"><legend>Option ${String.fromCharCode(65+i)}</legend>${draft.options.length>2?html`<button class="quiet remove" type="button" data-remove="${i}">Remove</button>`:''}<label>Name or website<input name="name" maxlength="1800" value="${o.name}" placeholder="${i===0?'e.g. MacBook Air 13-inch M4':'e.g. MacBook Pro 14-inch M4'}"></label><details ${o.url||o.notes?'open':''}><summary>Optional sources · link, screenshot, or PDF</summary><label>Public website<input name="url" type="url" value="${o.url}" placeholder="https://"></label><label>Document or screenshot<input name="file" type="file" accept="application/pdf,image/png,image/jpeg"></label><small>English PNG or JPEG, or a text PDF. Up to 5 MB. Files are read in your browser.</small><label>Review or enter source text<textarea name="notes" rows="3" maxlength="2400" placeholder="Check the option, units and figures before continuing.">${o.notes}</textarea></label><label>Source date, if shown<input type="date" name="published" max="${new Date().toISOString().slice(0,10)}" value="${o.published}"></label><small role="status" class="filemsg">${o.filename}</small></details></fieldset>`)}</div><div class="actions spread">${draft.options.length<4?html`<button class="quiet" id="add" type="button">＋ Add option</button>`:''}<button class="button primary" value="research">${privateState==='connected'?'Research these options →':'Continue →'}</button>${privateState==='connected'?html`<button class="quiet" type="submit" value="review">Review criteria and preferences</button>`:''}</div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
+      html`<div class="wrap narrow page">${preamble(1,'What are your options?','Enter two names. DecisionFlow will look up both options and link the evidence it finds.')}<form id="options"><div class="optionlist">${draft.options.map((o,i)=>html`<fieldset class="optionbox" data-index="${i}"><legend>Option ${String.fromCharCode(65+i)}</legend>${draft.options.length>2?html`<button class="quiet remove" type="button" data-remove="${i}">Remove</button>`:''}<label>Name or website<input name="name" maxlength="1800" value="${o.name}" placeholder="${i===0?'e.g. MacBook Air 13-inch M4':'e.g. MacBook Pro 14-inch M4'}"></label><details ${o.url||o.notes?'open':''}><summary>Optional sources · link, screenshot, or PDF</summary><label>Public website<input name="url" type="url" value="${o.url}" placeholder="https://"></label><label>Document or screenshot<input name="file" type="file" accept="application/pdf,image/png,image/jpeg"></label><small>English PNG or JPEG, or a text PDF. Up to 5 MB. Files are read in your browser.</small><label>Review or enter source text<textarea name="notes" rows="3" maxlength="2400" placeholder="Check the option, units and figures before continuing.">${o.notes}</textarea></label><label>Source date, if shown<input type="date" name="published" max="${new Date().toISOString().slice(0,10)}" value="${o.published}"></label><small role="status" class="filemsg">${o.filename}</small></details></fieldset>`)}</div><div class="actions spread">${draft.options.length<4?html`<button class="quiet" id="add" type="button">＋ Add option</button>`:''}<button class="button primary" type="submit">Review criteria and cost →</button></div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
       );
     wireAllowance();
     const form = main.querySelector('form');
@@ -166,7 +167,6 @@ export function comparison(onReport, old) {
         draft.profile = profileFor(options.map(o => o.name));
         second();
         focusTitle();
-        if(privateState==='connected' && e.submitter?.value!=='review')main.querySelector('form').requestSubmit();
       } catch (err) {
         form.querySelector('.error').textContent = err.message;
       }
@@ -176,7 +176,7 @@ export function comparison(onReport, old) {
   function second() {
     identity('Set your priorities');
     mount(main,
-      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Review the options and choose how to research them. Personal details stay in this browser.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, goals or preferences<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers or requirements<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details><fieldset class="modebox"><legend>Research method</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names and public website hints. Workers AI may select relevant excerpts. Your files, budget and personal notes stay here.</p><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Use only my reviewed notes</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset><button class="button primary" id="run">Research these options →</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
+      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Review the options and choose how to research them. Personal details stay in this browser.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, goals or preferences<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers or requirements<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details><fieldset class="modebox"><legend>Research method</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names and public website hints. Workers AI checks public source text for facts and findings. Your files, budget and personal notes stay here.</p><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Use only my reviewed notes</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset><p id="estimate" aria-live="polite"></p><button type="button" class="button primary" id="run">Research these options →</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${privateState==='connected'?allowanceBox:''}</div>`
       );
     wireAllowance();
     const form = main.querySelector('form'),
@@ -203,7 +203,7 @@ export function comparison(onReport, old) {
       const reuse = form.querySelector('#reuse-label');
       reuse.hidden = !cached;
       if (cached) {
-        reuse.querySelector('span').textContent = 'Reuse saved web sources from ' + cached.date.slice(0, 10) +
+        reuse.querySelector('span').textContent = 'Reuse recent web sources from ' + cached.date.slice(0, 10) +
           ' · no credits';
 
       } else if (els.method.value === 'reuse') els.method.value = 'live';
@@ -213,8 +213,13 @@ export function comparison(onReport, old) {
       main.querySelector('#budget-basis').textContent = ['housing', 'service', 'transport'].includes(draft.profile) ?
         'Compared with monthly rent or monthly cost.' : 'Compared with the purchase price.';
     }
-    els.profile.onchange = criteria;
+    function estimate() {
+      const n = searchPlan(options, els.profile.value).length;
+      form.querySelector('#estimate').textContent = els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and 1 Workers AI call. Cached evidence can lower this.' : 'Maximum cost: 0 credits and 0 AI calls.';
+    }
+    els.profile.onchange = () => { criteria(); estimate(); };
     criteria();
+    estimate();
     main.querySelector('#back').onclick = () => {
       if (!pending) {
         sync();
@@ -223,11 +228,15 @@ export function comparison(onReport, old) {
       }
     };
     form.onchange = () => {
+      estimate();
       main.querySelector('#codebox').hidden = Boolean(privateState) || els.method.value !== 'live';
     };
-    form.onsubmit = async e => {
-      e.preventDefault();
-      if (pending) return;
+    form.onsubmit = e => e.preventDefault();
+    form.onkeydown = e => {
+      if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') e.preventDefault();
+    };
+    form.querySelector('#run').onclick = async e => {
+      if (!e.isTrusted || pending || !form.reportValidity()) return;
       sync();
       const error = form.querySelector('.error');
       error.textContent = '';
@@ -255,13 +264,14 @@ export function comparison(onReport, old) {
               ...(!privateState ? {Authorization:'Bearer '+code} : {})
             },
             body: JSON.stringify({
-              options,
+              action: 'research', requestId: crypto.randomUUID(), options,
               profile: draft.profile
             })
           });
           const raw = await readStream(resp, ev => {
             progress.textContent = ev.stage + (ev.total ? ' · ' + ev.done + '/' + ev.total + ' searches' : '');
           });
+          rememberEvidence(raw);
           report = attachDetails(raw, draft);
         } else if (els.method.value === 'reuse' && cached) {
           report = attachDetails({

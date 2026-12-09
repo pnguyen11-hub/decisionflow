@@ -151,6 +151,11 @@ def check(name, expr, timeout=3):
 
 
 def click(selector):
+    if selector == "#run":
+        js("document.querySelector('#run').focus()")
+        QTest.keyClick(v.focusProxy() or v, Qt.Key.Key_Space)
+        spin(0.08)
+        return
     assert js(
         "(()=>{const e=document.querySelector("
         + json.dumps(selector)
@@ -350,7 +355,7 @@ handler.private_mode=True
 page.setUrl(QUrl("dfapp://workspace/?preview=local#new"))
 check("Connected private preview opens", "!!document.querySelector('meta[name=df-private]') && !!document.querySelector('#options')")
 js("""document.querySelectorAll('fieldset[data-index]').forEach((f,i)=>f.elements.name.value=['iPhone 15','iPhone 16'][i]);""")
-click("[value=review]")
+click("#options button[type=submit]")
 check("Web research defaults with no source fields or per-run access code required", "document.querySelector('[name=method]:checked').value==='live' && document.querySelector('#codebox').hidden && !document.querySelector('[value=documents]')")
 check("Phone criteria omit Thunderbolt and SSD", "document.querySelector('#criteria').textContent.includes('Main camera') && !/Thunderbolt|SSD/.test(document.querySelector('#criteria').textContent)")
 # Replay the response from the actual private HTTP handler and Worker, with mocked upstreams.
@@ -360,8 +365,12 @@ try:
     status,_,payload=private_case.post()
     assert status==200
     _,_,balance=private_case.post(body=b'{"action":"allowance"}')
-    for _ in range(5): private_case.post()
-    blocked_status,_,blocked=private_case.post()
+    import uuid
+    def new_options(i):
+        return private_case.post(body=json.dumps({"action":"research","requestId":str(uuid.uuid4()),
+            "options":[{"name":f"Elm Apartment {i}"},{"name":f"Oak Apartment {i}"}]}).encode())
+    for i in range(5): new_options(i)
+    blocked_status,_,blocked=new_options(6)
     assert blocked_status==429
 finally: private_case.doCleanups()
 js("window.privateRequests=[]; const originalFetch=window.fetch; window.fetch=(url,opts)=>{if(url!='/api/research')return originalFetch(url,opts);window.privateRequests.push(JSON.parse(opts.body));return Promise.resolve(new Response("+json.dumps(payload.decode())+",{headers:{'Content-Type':'application/x-ndjson'}}))}")
@@ -370,7 +379,8 @@ click("#back")
 click("details.preferences summary")
 click("[data-check-allowance]")
 check("Checking allowance shows the account balance and local resets", "document.querySelector('[data-allowance]').textContent.includes('1000 of 1000') && document.querySelector('[data-allowance]').textContent.includes('112 of 120') && document.querySelector('[data-allowance]').textContent.includes('Resets')")
-click("button[value=research]")
+click("#options button[type=submit]")
+click("#run")
 check("Names alone produce an interactive private report", "document.querySelector('.reporthead h1')?.textContent==='iPhone 15 vs iPhone 16'",10)
 check("Finished report carries its dated testing allowance", "Array.from(document.querySelectorAll('summary')).some(el=>el.textContent.includes('allowance at the time'))")
 route(js("location.hash")+"/comparison")
@@ -378,7 +388,8 @@ check("Private report displays cited provider measurements", "document.querySele
 assert js("privateRequests.length===1 && JSON.stringify(privateRequests[0].options.map(o=>o.name))===JSON.stringify(['iPhone 15','iPhone 16']) && privateRequests[0].options.every(o=>!o.url)")
 route("new")
 js("window.fetch=()=>Promise.resolve(new Response("+json.dumps(blocked.decode())+",{status:429}));document.querySelectorAll('fieldset[data-index]').forEach((f,i)=>f.elements.name.value=['iPhone 15','iPhone 16'][i])")
-click("button[value=research]")
+click("#options button[type=submit]")
+click("#run")
 check("Blocked requests show the precise limit, balance and reset", "document.querySelector('[role=alert]').textContent.includes('0 of 6 left') && document.querySelector('[data-allowance]').closest('details').open && document.querySelector('[data-allowance]').textContent.includes('Resets')")
 check("No page errors", "true" if not errors else "false")
 print(f"{len(checks)} browser checks passed.", flush=True)

@@ -1,3 +1,4 @@
+import { initialWeights, valuePriority } from './preferences.js';
 import {
   metrics
 } from './domain.js';
@@ -12,12 +13,12 @@ export function priceKey(profile) {
 }
 export function defaultSettings(report) {
   return {
-    weights: Object.fromEntries(Object.keys(report.rows).map(k => [k, metrics[k].direction ? 3 : 0])),
+    weights: initialWeights(report,priceKey(report.profile)),
     budget: null,
     ratings: {},
     checks: {},
     months: 12,
-    adjustments: {},
+    adjustments: {}, assumedPrices: {},
     extraMonthly: {},
     extraUpfront: {},
     comparable: {}
@@ -30,7 +31,8 @@ export function valueFor(r, s, key, id) {
     return rating && r.sources.some(src => src.id === rating.sourceId && src.optionId === id) &&
       Number.isInteger(rating.value) && rating.value >= 1 && rating.value <= 5 ? rating.value : null;
   }
-  const value = r.rows[key]?.[id]?.value;
+  const assumed = s.assumedPrices?.[id];
+  const value = key===priceKey(r.profile) && finite(assumed) && assumed>=0 ? assumed : r.rows[key]?.[id]?.value;
   if (!finite(value)) return null;
   return key === priceKey(r.profile) ? Math.max(0, value + (s.adjustments[id] || 0)) : value;
 }
@@ -38,7 +40,7 @@ export function score(r, s) {
   const optionIds = ids(r),
     active = [...Object.keys(r.rows), 'personal', 'total'].filter(k => s.weights[k] > 0 && metrics[k].direction);
   const comparable = active.filter(k => optionIds.every(id => finite(valueFor(r, s, k, id))) &&
-    (!['commute', 'trip', 'time', 'price', 'ssd'].includes(k) || s.comparable[k] || r.mode === 'demo'));
+    (!['commute', 'trip', 'time', 'price', 'ssd'].includes(k) && !(k===priceKey(r.profile) && Object.values(s.assumedPrices||{}).some(finite)) || s.comparable[k] || r.mode === 'demo'));
   const total = comparable.reduce((a, k) => a + s.weights[k], 0);
   const ranked = r.options.map(o => {
     const cost = valueFor(r, s, priceKey(r.profile), o.id);
@@ -80,6 +82,9 @@ export function score(r, s) {
   } else if (!eligible.length) {
     title = 'No option meets your limits';
     reason = 'Review your budget and deal-breakers below.';
+  } else if (valuePriority(r.context) && !comparable.includes(priceKey(r.profile))) {
+    title = 'Compare prices to judge value';
+    reason = 'Your value priority needs comparable prices. You can try your own prices in What-if analysis.';
   } else if (comparable.length && coverage >= 0.5) {
     if (eligible.length > 1 && eligible[0].score - eligible[1].score < 4) {
       title = 'A close call';
@@ -90,6 +95,7 @@ export function score(r, s) {
         'The highest estimated fit for the priorities you selected.';
     }
   }
+  if (r.highStakes || coverage < 0.5 || !comparable.length || ['Compare prices to judge value','Check your requirements','No option meets your limits'].includes(title)) ranked.forEach(x=>{ x.score=null; });
   return {
     ranked,
     comparable,

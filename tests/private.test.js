@@ -166,7 +166,7 @@ test('private Worker uses both providers from two names, overrides stale device 
     return Response.json({
       success: true,
       result: {
-        response: '["s1"]'
+        response: '{"facts":[],"findings":[],"highlights":["s1"]}'
       }
     });
   };
@@ -181,7 +181,7 @@ test('private Worker uses both providers from two names, overrides stale device 
     }];
   };
   const run = () => privateResearch(JSON.stringify({
-    options,
+    action:'research',requestId:crypto.randomUUID(),options,
     profile: 'device'
   }), env, {
     call,
@@ -192,17 +192,12 @@ test('private Worker uses both providers from two names, overrides stale device 
     assert.equal(report.profile, 'phone');
     assert.equal(report.rows.grams.o1.value, 171);
     assert.deepEqual(report.highlights, ['s1']);
-    assert.equal(report.allowance.day.remaining, privateCaps.day - (i + 1) * 8);
+    assert.equal(report.allowance.day.remaining, privateCaps.day - 8);
     assert.doesNotMatch(JSON.stringify(report), /mock-tavily|mock-cf|Thunderbolt/);
   }
-  const blocked = await run();
-  assert.equal(blocked.status, 429);
-  const detail = await blocked.json();
-  assert.deepEqual(detail.blockedBy, ['window']);
-  assert.equal(detail.allowance.tavily.remaining, 988);
-  assert.match(detail.error, /0 of 6 left.*Resets at/);
-  assert.equal(searches, 48);
-  assert.equal(ai, 6);
+  assert.equal((await run()).status,200);
+  assert.equal(searches,8);
+  assert.equal(ai,1);
 });
 test('unconfigured private preview does not call either provider', async () => {
   const response = await privateResearch('{}', {}, {
@@ -245,17 +240,17 @@ test('preserves legacy counters, admits the formerly blocked day and resets each
 test('rejected, unknown and unattempted private calls are accounted separately', async t => {
   const env = privateTestEnv(t);
   const ledger = new PrivateUsage(env.DECISIONFLOW_USAGE_DB);
-  const optionsJSON = JSON.stringify({options});
+  const optionsJSON = () => JSON.stringify({action:'research',requestId:crypto.randomUUID(),options});
   const before = ledger.change().allowance;
   const bad = () => Response.json({...usage, account:{...usage.account, plan_usage:999}});
-  const denied = await privateResearch(optionsJSON, env, { call:bad, search:()=>assert.fail() });
+  const denied = await privateResearch(optionsJSON(), env, { call:bad, search:()=>assert.fail() });
   assert.equal(denied.status, 429);
   assert.equal((await denied.json()).allowance.tavily.remaining, 1);
   assert.equal(ledger.change().allowance.window.remaining, before.window.remaining);
   const call = async () => Response.json(usage);
   for (const rejected of [true, false]) {
     const search = async () => { throw Object.assign(Error('fixture'), { rejectedBeforeSearch:rejected }); };
-    const resp = await privateResearch(optionsJSON, env, { call, search });
+    const resp = await privateResearch(optionsJSON(), env, { call, search });
     await assert.rejects(readStream(resp, () => {}), error =>
       error.allowance.day.remaining === before.day.remaining - (rejected ? 0 : 1));
   }
@@ -273,9 +268,54 @@ test('a partial report spends only the successful searches and returns a rejecte
     if (count++ === 1) throw Object.assign(Error('rejected'), {rejectedBeforeSearch: true});
     return [{title: option.name, url:'https://apple.com/iphone', content:'Weight: 171 grams.'}];
   };
-  const report = await readStream(await privateResearch(JSON.stringify({options}), env, {call, search}), () => {});
+  const report = await readStream(await privateResearch(JSON.stringify({action:"research",requestId:crypto.randomUUID(),options}), env, {call, search}), () => {});
   assert.equal(report.sources.length, 1);
   assert.match(report.warnings.join(' '), /partial/);
   assert.equal(report.allowance.day.remaining, 119);
   assert.equal(report.allowance.ai.remaining, 16);
+});
+
+test('checking balance or sending unsigned input contacts neither provider; replay is blocked', async t => {
+  const env=privateTestEnv(t);
+  let requests=0;
+  const fake={call:async()=>{requests++;return Response.json(usage)}, search:async()=>{requests++;return []}};
+  for(const body of [{action:'allowance'},{options},{action:'research',requestId:'invalid',options}]) {
+    const response=await privateResearch(JSON.stringify(body),env,fake);
+    assert.equal(response.status,body.action==='allowance'?200:400);
+  }
+  assert.equal(requests,0);
+  const body=JSON.stringify({action:'research',requestId:crypto.randomUUID(),options});
+  await readStream(await privateResearch(body,env,fake),()=>{});
+  const before=requests;
+  assert.equal((await privateResearch(body,env,fake)).status,409);
+  assert.equal(requests,before);
+});
+test('an interrupted run keeps the completed raw lookup and retries only missing evidence', async t=>{
+  const env=privateTestEnv(t);
+  const counts=new Map();
+  let first=true;
+  const search=async job=>{
+    counts.set(job.query,1+(counts.get(job.query)||0));
+    if(first && counts.size===2) throw Object.assign(Error('fixture rejection'),{rejectedBeforeSearch:true});
+    return [{title:job.option.name,url:'https://apple.com/'+job.option.id,content:'Weight: 171 grams'}];
+  };
+  const call=async url=>url.endsWith('/usage')?Response.json(usage):Response.json({success:true,result:{response:'{"facts":[],"findings":[]}'}});
+  const run=async()=>readStream(await privateResearch(JSON.stringify({action:'research',requestId:crypto.randomUUID(),options}),env,{search,call}),()=>{});
+  assert.equal((await run()).sources.length,1);
+  first=false;
+  assert.equal((await run()).sources.length,2);
+  assert.deepEqual([...counts.values()].slice(0,2),[1,2]);
+  assert.equal(new PrivateUsage(env.DECISIONFLOW_USAGE_DB).change().allowance.day.remaining,112);
+});
+
+test('cache expires on schedule and hits preserve their original evidence date',t=>{
+  const env=privateTestEnv(t);
+  let now=Date.parse('2026-12-08T20:00:00Z');
+  const ledger=new PrivateUsage(env.DECISIONFLOW_USAGE_DB,()=>now);
+  const hit={retrieved:new Date(now).toISOString(),results:[]};
+  ledger.cache({op:'put',key:'test',value:hit});
+  now+=6*86400000;
+  assert.deepEqual(ledger.cache({op:'get',key:'test'}).value,hit);
+  now+=86400000;
+  assert.equal(ledger.cache({op:'get',key:'test'}).value,null);
 });

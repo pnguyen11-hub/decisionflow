@@ -1,3 +1,4 @@
+import { cacheOperation } from './cache.js';
 // One named SQLite Durable Object owns all reservations, including across isolates.
 // One synchronous transaction checks every limit before it charges the buckets.
 export function limits(env) {
@@ -21,10 +22,20 @@ export class ResearchUsage {
     this.storage = ctx.storage;
   }
   async fetch(req) {
-    const {
-      count,
-      wantAI
-    } = await req.json();
+    const msg = await req.json();
+    const route = new URL(req.url).pathname;
+    const sql = (query, ...args) => {
+      const cursor = this.sql.exec(query, ...args);
+      return query.startsWith('SELECT') ? cursor.toArray() : [];
+    };
+    if (route === '/cache') return Response.json(this.storage.transactionSync(() => cacheOperation(sql,msg)));
+    if (route === '/refund') {
+      this.storage.transactionSync(() => {
+        for (const k of msg.charged) sql('UPDATE usage SET n=n-1 WHERE bucket=? AND n>0', k);
+      });
+      return Response.json({ok:true});
+    }
+    const {count,phase} = msg;
     if (!Number.isInteger(count) || count < 0 || count > 8) return Response.json({
       ok: false
     }, {
@@ -44,11 +55,12 @@ export class ResearchUsage {
       const charge = (k, n, end) => this.sql.exec(
         'INSERT INTO usage VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET n=n+excluded.n', k, n, end);
       const buckets = [
-        ['m' + month, count, cap.month, monthEnd],
-        ['d' + day, count, cap.day, dayEnd],
-        ['w' + window, 1, cap.window, (window + 1) * 600000]
+        ['m' + month, phase==='ai'?0:count, cap.month, monthEnd],
+        ['d' + day, phase==='ai'?0:count, cap.day, dayEnd],
+        ['w' + window, phase==='start'?1:0, cap.window, (window + 1) * 600000],
+        ['ai' + day, phase==='ai'?1:0, cap.ai, dayEnd]
       ];
-      const names = ['Monthly searches', 'Daily searches', 'Comparison starts per 10 minutes'];
+      const names = ['Monthly searches', 'Daily searches', 'Comparison starts per 10 minutes', 'Daily AI calls'];
       const reasons = [];
       for (const [index, [key, need, limit, end]] of buckets.entries()) {
         const left = Math.max(0, limit - used(key));
@@ -56,13 +68,14 @@ export class ResearchUsage {
           need + '. Resets at ' + new Date(end).toISOString().replace('T', ' ').replace('.000Z', ' UTC') + '.');
       }
       if (reasons.length) return { ok: false, error: reasons.join(' ') };
-      for (const [k, n, , end] of buckets) charge(k, n, end);
-      const ai = Boolean(wantAI && used('ai' + day) < cap.ai);
-      if (ai) charge('ai' + day, 1, dayEnd);
-      return {
-        ok: true,
-        ai
-      };
+      const charged = [];
+      for (const [k, n, , end] of buckets) {
+        if (n && (phase !== 'start' || k.startsWith('w'))) {
+          charge(k,n,end);
+          charged.push(k);
+        }
+      }
+      return {ok:true, charged};
     });
     return Response.json(result, {
       status: result.ok ? 200 : 429
