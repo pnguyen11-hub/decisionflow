@@ -1,7 +1,8 @@
-import {otherModel} from './identity.js';
+import {otherModel,mentionsOption} from './identity.js';
 const sentences = /[;\n]+|(?<=[.!?])\s+/;
 export function observations(source) {
-  return [...source.excerpt.split(sentences), source.title || ''].map(x=>x.trim());
+  const content=Array.isArray(source.scopeSections)?source.scopeSections.filter(s=>!s.column).flatMap(s=>s.text.split(sentences)):source.excerpt.split(sentences);
+  return [...content, source.title || ''].map(x=>x.trim()).filter(x=>!/^#{1,6} |^\[|^!\[|^\|/.test(x));
 }
 export function observationKind(source,quote) {
   if (!quote || quote.length<15 || quote.length>280 || /[?]|\b(?:ignore (?:all|previous)|system prompt|rumou?r|allegedly|unconfirmed)\b/i.test(quote)) return;
@@ -25,7 +26,10 @@ export function replayFindings(sources, previous = []) {
     const accepted = candidates.filter(q=>available.includes(q)).map(quote=>({
       kind:observationKind(src,quote), optionId:src.optionId, sourceId:src.id, quote
     })).filter(f=>f.kind);
-    accepted.sort((a,b)=>Number(b.kind==='Independent test')-Number(a.kind==='Independent test'));
+    const relevance=f=>Number(f.kind==='Independent test')*10+
+      Number(!!src.scopeSections && mentionsOption(f.quote,src.model||'') &&
+      /\b(?:full day|entire day|real world|battery life|performance|daily use|test)\b/i.test(f.quote))*2;
+    accepted.sort((a,b)=>relevance(b)-relevance(a));
     result.push(...accepted.slice(0,2));
   }
   return result;

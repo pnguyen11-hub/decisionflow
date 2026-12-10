@@ -67,7 +67,11 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
   const release = () => cache({ op: 'release', key, id });
   try {
     const checkpointKey=await digest(['evidence-checkpoint-v1',profile,options]);
-    const checkpoint=cacheOnly?(await cache({op:'get',key:checkpointKey})).value:null;
+    let checkpoint=cacheOnly?(await cache({op:'get',key:checkpointKey})).value:null;
+    const legacyCheckpoint=checkpoint;
+    // Older filtered checkpoints may have discarded useful exact-model sections.
+    // Reprocess their retained raw search records when available, without a search.
+    if(checkpoint?.sources?.some(s=>!Array.isArray(s.scopeSections)))checkpoint=null;
     const entries = new Map();
     const jobs=[];
     for (const job of checkpoint?[]:cacheCandidates(options,profile)) {
@@ -79,6 +83,7 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       jobs.push({...job,stage:'cached evidence'});
       entries.set(job.query,{k,hit});
     }
+    if(cacheOnly && !jobs.length && legacyCheckpoint)checkpoint=legacyCheckpoint;
     if (!cacheOnly) for (const job of plan) {
       if (entries.has(job.query)) continue;
       const k = await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
@@ -91,7 +96,7 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     for (const job of jobs) {
       if (alreadyCovered(job, known,profile)) continue;
       const { hit } = entries.get(job.query);
-      if (hit) collect(hit.results, job.option, hit.retrieved, known);
+      if (hit) collect(hit.results, job.option, hit.retrieved, known, options);
       else count++;
     }
     const start = count ? await post('reserve', { phase: 'start', count }) : null;

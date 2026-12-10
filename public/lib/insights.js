@@ -1,5 +1,5 @@
 import { metrics } from './domain.js';
-import { otherModel } from './identity.js';
+import { otherModel, mentionsOption } from './identity.js';
 import { observations, replayFindings } from './observations.js';
 
 // Small differences stay visible in Comparison, but should not displace useful findings.
@@ -47,13 +47,16 @@ export function insightCandidates(report, interests = {}) {
   }
   // Exact attributed review statements can explain capabilities beyond the numeric catalog.
   // Limit to a short model-specific sentence from each option.
-  const relevance=q=>/does not (?:meet|support)|compatib(?:le|ility)/i.test(q)?3:/chip|processor|capabilit/i.test(q)?2:1;
+  const dailyUse=/\b(?:everyday|daily (?:use|driver)|in general use|real world|web browsing|battery life|full day|entire day|heavy use|low.light|noise cancellation|ease of use)\b/i;
+  const relevance=q=>dailyUse.test(q)&&(interests.review||interests.priorityKeys?.length)?5:
+    /does not (?:meet|support)|compatib(?:le|ility)/i.test(q)?3:/chip|processor|capabilit/i.test(q)?2:1;
   const review = options.flatMap(o => sources.filter(s => s.optionId===o.id &&
     ['Independent review','Other source','Official'].includes(s.category) && /review|specification/i.test(s.title))
     .flatMap(s => observations(s).filter(q=>q!==s.title && !/^#|^\|/.test(q) && q.length>=45 && q.length<=280 &&
-      /\b(?:does not (?:meet|support)|compatib(?:le|ility)|chip|processor|features|limitations|capabilit(?:y|ies)|keyboard|noise cancellation)\b/i.test(q) &&
+      (/\b(?:does not (?:meet|support)|compatib(?:le|ility)|chip|processor|features|limitations|capabilit(?:y|ies)|keyboard|noise cancellation)\b/i.test(q) || dailyUse.test(q)) &&
       !/[?]|ignore (?:all|previous)|system prompt|rumou?r|unconfirmed/i.test(q) &&
-      !otherModel(q,o.name)).map(quote=>({s,quote}))).sort((a,b)=>relevance(b.quote)-relevance(a.quote)).slice(0,1));
+      !otherModel(q,o.name) &&
+      (!s.scopeSections || (mentionsOption(q,o.name) && !/\b(?:pro variants|other models|other options)\b/i.test(q)))).map(quote=>({s,quote}))).sort((a,b)=>relevance(b.quote)-relevance(a.quote)).slice(0,1));
   if (review.length) add('features',[],review.map(({s,quote})=>options.find(o=>o.id===s.optionId).name+
     ' — '+quote).join(' '),'Publisher-reported observations. No comparable performance advantage is established by these statements alone.',
     interests.review?7:5,review.map(({s})=>s.id));

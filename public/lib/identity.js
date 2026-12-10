@@ -95,3 +95,17 @@ export function confirmedDate(published, title, category, excerpt, now) {
         ));
   return plausible && corroborated ? new Date(date).toISOString().slice(0, 10) : null;
 }
+
+// Page relevance is weaker than claim identity: an explicitly named option
+// can share a page with other options, while its individual sections stay scoped.
+export function mentionsOption(text, name) {
+  if (!name || ambiguous(name)) return false;
+  const parts=normalize(name).split(' ');
+  const pattern=new RegExp('(?:^| )'+parts.map(quoteRx).join(' +')+'(?= |$)','g');
+  const normalized=normalize(String(text||''));
+  for (const hit of normalized.matchAll(pattern)) {
+    const rest=normalized.slice(hit.index+hit[0].length);
+    if (!/^ (?:pro max|pro xl|plus|mini|ultra|pro|lite|max|xl|fe)\b/.test(rest)) return true;
+  }
+  return false;
+}

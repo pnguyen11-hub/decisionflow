@@ -35,7 +35,7 @@ export async function research({
     if (alreadyCovered(job,sources,profile)) continue;
     try {
       const hit = await search(job);
-      collect(Array.isArray(hit) ? hit : hit.results, job.option, hit.retrieved || now, sources);
+      collect(Array.isArray(hit) ? hit : hit.results, job.option, hit.retrieved || now, sources, options);
     } catch (e) {
       if (!sources.length || e.preflight) throw e;
       if (e.status === 429) {

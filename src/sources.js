@@ -2,8 +2,8 @@ import {observations,observationKind} from '../public/lib/observations.js';
 import {evaluate} from '../public/lib/evidence.js';
 import {specRows} from '../public/lib/spec-tables.js';
 export { matchesOption } from '../public/lib/identity.js';
-import { otherModel, matchesOption, confirmedDate } from '../public/lib/identity.js';
-import { passages } from './passages.js';
+import { otherModel, matchesOption, mentionsOption, confirmedDate } from '../public/lib/identity.js';
+import { scopeSource } from './passages.js';
 import {
   publicURL
 } from '../public/lib/domain.js';
@@ -23,29 +23,30 @@ export function roleOf(url, option) {
   if (option.url && new URL(option.url).hostname === host) return 'Provided website';
   return 'Other source';
 }
-export function collect(results, option, now, sources) {
+export function collect(results, option, now, sources, options=[option]) {
   for (const item of results.slice(0, 4)) {
     const url = publicURL(item.url);
     if (!url || typeof item.title !== 'string') continue;
     const title = item.title.slice(0,240);
-    if (!matchesOption(title,option.name) || otherModel(new URL(url).pathname,option.name)) continue;
+    const path = new URL(url).pathname;
+    if ((!matchesOption(title,option.name) && !mentionsOption(title,option.name)) ||
+        (otherModel(path,option.name) && !mentionsOption(path,option.name))) continue;
     const category = roleOf(url,option);
+    const sections = scopeSource(item,option,options);
+    if (!sections.length) continue;
+    const excerpt = [...new Set(sections.map(s=>[s.heading,s.anchor,s.text].filter(Boolean).join('\n')))].join('\n\n');
+    // Only the checked scope is used for facts; the original response remains in the raw cache.
     const rows = ['Other source','Independent review','Official','Provided website'].includes(category)
-      ? specRows(item.raw_content,option.name) : [];
-    const excerpt = [...new Set([...rows,passages(item,option.name)].filter(Boolean))].join('\n');
-    if (!excerpt) continue;
+      ? sections.filter(s=>!s.column&&/\b(?:specifications|specs)\b/i.test(title+' '+s.heading)).flatMap(s=>specRows(['# '+title,s.heading,s.text].join('\n'),option.name)) : [];
     const existing = sources.find(s => s.optionId === option.id && (s.url === url || s.excerpt === excerpt));
-    if (existing) {
-      if (!existing.excerpt.includes(excerpt)) existing.excerpt = (existing.excerpt+'\n'+excerpt).slice(0,15000);
-      continue;
-    }
+    if (existing) continue;
     sources.push({
       id: 's' + (sources.length + 1),
       optionId: option.id,
       title,
       url,
       excerpt,
-      specRows:rows, category, model:option.name,
+      specRows:[...new Set(rows)], scopeSections:sections, category, model:option.name,
       retrieved: now,
       published: confirmedDate(item.published_date,title,category,excerpt,now)
     });

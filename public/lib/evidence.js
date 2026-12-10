@@ -65,19 +65,103 @@ export function readValue(key, quote) {
   }
   return null;
 }
+// Exact source quote, including the model/section or column header when it
+// supplies the missing context. Never turn unlabeled values into new quotes.
+export const sectionCitation = s => [s.heading,s.anchor,s.text].filter(Boolean).join('\n');
+const headerText=s=>s.replace(/^#{1,6}\s+/,'').replace(/[*]/g,'').replace(/\[\d+\]\(#[^)]+\)/g,'').replace(/\d+$/,'').trim();
+const badClaim=/\b(?:ignore (?:all |previous )?instructions|prompt injection|system prompt|rumou?r|unverified|unconfirmed|hypothetical|correction|incorrect|false claim|wrong model|outdated|used to|no longer|discontinued|previously|old price|launch price|not available|not accurate|misleading|not true|was wrong)\b/i;
+const manufacturerOnly=['web','video','playback','streamed','listening','runtime','thunderbolt','ssd'];
+const trusted=['Official','Provided website','Marketplace','User document','Sample listing'];
+const cells=line=>line.replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
+
+export function sourceQuotes(src) {
+  if(!Array.isArray(src.scopeSections)) return [...new Set([...statements(src.excerpt),...blocks(src.excerpt)])];
+  const quotes=[];
+  for(const s of src.scopeSections) {
+    if(s.column) {quotes.push(s.text);continue;}
+    const section=sectionCitation(s);
+    quotes.push(...statements(s.text),...blocks(s.text));
+    if(/^(?:capacity|(?:internal )?storage(?: options)?|weight|video playback(?: \(streamed\))?|display size|monthly rent)$/i.test(headerText(s.heading))&&section.length<=600) quotes.push(section);
+    // A two-column field/value table preserves both the field and its unit.
+    for(const line of s.text.split('\n')) if(line.startsWith('|')&&cells(line).length===2) quotes.push(line);
+  }
+  return [...new Set(quotes)].filter(q=>q.length<=900 && src.excerpt.includes(q));
+}
+export function scopeForQuote(src,quote) {
+  if(!Array.isArray(src?.scopeSections)) return null;
+  return src.scopeSections.find(s=>sectionCitation(s)===quote || (
+    s.column?s.text===quote:s.text.includes(quote)&&
+    (statements(s.text).includes(quote)||blocks(s.text).includes(quote))
+  ));
+}
+export function scopedStorage(src,quote) {
+  const s=scopeForQuote(src,quote);
+  if(!s || sectionCitation(s)!==quote || !/^(?:capacity|(?:internal )?storage(?: options)?)$/i.test(headerText(s.heading)))return [];
+  const lines=s.text.split('\n').map(x=>x.replace(/^[-*\s]+/,'').replace(/\*/g,'').trim()).filter(Boolean);
+  if(!lines.length||!lines.every(x=>/^\d+(?:\.\d+)?\s*(?:GB|TB)$/i.test(x)))return [];
+  return storageChoices('Capacity: '+lines.join(', '));
+}
+function scopedValue(key,quote,src,proposed=false) {
+  const s=scopeForQuote(src,quote);
+  if(!s || !src.excerpt.includes(quote) || badClaim.test(s.heading) || badClaim.test(s.anchor)) return null;
+  // Keep the complete surrounding sentence/line (negative and historical
+  // qualifiers must not disappear when a short citation is selected).
+  const around=s.text.split('\n').filter(line=>line.includes(quote)||quote.includes(line.trim())&&line.trim()).join('\n');
+  if (badClaim.test(quote)||badClaim.test(around)||
+      /\b(?:hypothetical|rumou?r|wrong model|false claim|not accurate|was wrong|unverified values)\b/i.test(s.text)) return null;
+  if(s.column) {
+    const [header,separator,row,...rest]=quote.split('\n');
+    if(rest.length||!separator||!row) return null;
+    const headings=cells(header), values=cells(row);
+    const normalize=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
+    if(headings.length!==values.length||normalize(headings[s.column]||'')!==normalize(src.model||'')||
+      headings.filter(h=>normalize(h)===normalize(src.model||'')).length!==1) return null;
+    const label=values[0],value=values[s.column];
+    if(badClaim.test(label+' '+value)||otherModel(label+' '+value,src.model))return null;
+    const field=label+': '+value;
+    return fieldValue(key,field,src.category==='Official',readValue,proposed) ??
+      tableValue(key,'| '+label+' | '+value+' |');
+  }
+  if(otherModel(quote,src.model)) return null;
+  if(key==='display'&&proposed&&/standard rectangular shape|actual viewable area/i.test(quote)&&
+      sourceQuotes(src).some(q=>q!==quote&&fieldValue('display',q,src.category==='Official',readValue)!==null))return null;
+  if(key==='capacity'&&src.category==='Official'){
+    const sizes=scopedStorage(src,quote);
+    if(sizes.length) return sizes[0];
+  }
+  if(sectionCitation(s)===quote && /^(?:weight|video playback(?: \(streamed\))?|display size|monthly rent)$/i.test(headerText(s.heading))) {
+    const field=headerText(s.heading)+': '+s.text;
+    return fieldValue(key,field,src.category==='Official',readValue,proposed);
+  }
+  if(quote.startsWith('|')&&cells(quote).length===2) {
+    const [label,value]=cells(quote);
+    const field=label+': '+value;
+    return fieldValue(key,field,src.category==='Official',readValue,proposed) ?? tableValue(key,quote);
+  }
+  return fieldValue(key,quote,src.category==='Official',readValue,proposed);
+}
 export function validateClaim(candidate, sources) {
   const src = sources.find(s => s.id === candidate.sourceId && s.optionId === candidate.optionId);
-  if(candidate.table) return !!(src?.specRows?.includes(candidate.quote) && src.excerpt.includes(candidate.quote) &&
-    !otherModel(candidate.quote,src.model) && Number.isFinite(candidate.value) && tableValue(candidate.key,candidate.quote)===candidate.value);
-  if (!src || (src.model && otherModel(src.excerpt,src.model)) || !['Official', 'Provided website', 'Marketplace', 'User document', 'Sample listing'].includes(src.category))
-    return false;
-  if (['web','video','playback','streamed','listening','runtime','thunderbolt','ssd'].includes(candidate.key) && src.category !== 'Official') return false;
-  if (src.category === 'Marketplace' && !['price', 'rent', 'area', 'deposit', 'monthly', 'lease'].includes(candidate.key))
-    return false;
-  if (
-    /\b(?:ignore (?:all |previous )?instructions|prompt injection|system prompt|rumou?r|unverified|unconfirmed|hypothetical|correction|incorrect|false claim|wrong model|outdated|used to|no longer|discontinued|previously|old price|launch price|not available|not accurate|misleading|not true|was wrong)\b/i
-    .test(src.excerpt)) return false;
-  // Family pages can contain several phones with different specifications.
+  if (!src || typeof candidate.quote !== 'string' || !candidate.quote || !src.excerpt.includes(candidate.quote) ||
+      !Number.isFinite(candidate.value)) return false;
+  if(Array.isArray(src.scopeSections)){
+    const scope=scopeForQuote(src,candidate.quote);
+    if(!scope)return false;
+    const table=scope.column||candidate.quote.startsWith('|')||src.specRows?.includes(candidate.quote);
+    const qualifiedTable=scope.column||src.specRows?.includes(candidate.quote);
+    if(manufacturerOnly.includes(candidate.key)&&src.category!=='Official'&&
+      !(table&&/\bmanufacturer claims?\b/i.test(candidate.quote)&&tableValue(candidate.key,candidate.quote)===candidate.value)) return false;
+    if(src.category==='Marketplace'&&!['price','rent','area','deposit','monthly','lease'].includes(candidate.key))return false;
+    if(!trusted.includes(src.category)&&!(qualifiedTable&&['Other source','Independent review'].includes(src.category)))return false;
+    return scopedValue(candidate.key,candidate.quote,src,candidate.extracted)===candidate.value;
+  }
+  if(candidate.table) return !!(src.specRows?.includes(candidate.quote) &&
+    !otherModel(candidate.quote,src.model) && tableValue(candidate.key,candidate.quote)===candidate.value);
+  if ((src.model && otherModel(src.excerpt,src.model)) || !trusted.includes(src.category))return false;
+  if (manufacturerOnly.includes(candidate.key) && src.category !== 'Official') return false;
+  if (src.category === 'Marketplace' && !['price', 'rent', 'area', 'deposit', 'monthly', 'lease'].includes(candidate.key)) return false;
+  if (badClaim.test(src.excerpt)) return false;
+  // Older reports do not carry model scopes: keep the conservative page-wide checks.
   if (/iPhone/i.test(src.title) && /iPhone/i.test(src.excerpt)) {
     const models = iPhoneModelsIn(src.title);
     if (new Set(models).size > 1 || iPhoneModelsIn(src.excerpt).some(model=>!models.includes(model))) return false;
@@ -87,9 +171,16 @@ export function validateClaim(candidate, sources) {
   const optionsInText = new Set(src.excerpt.match(/MacBook\s+(?:Air|Pro)/ig)?.map(s => s.toLowerCase()));
   if (optionsInText.size > 1 || (/\bM\d\b/i.test(src.title || '') && /\bM\d\s+(?:Pro|Max)\b/i.test(src.excerpt) && !
       /\bM\d\s+(?:Pro|Max)\b/i.test(src.title || ''))) return false;
-  if (typeof candidate.quote !== 'string' || !candidate.quote || !src.excerpt.includes(candidate.quote)) return false;
-  const exact = statements(src.excerpt).includes(candidate.quote) || blocks(src.excerpt).includes(candidate.quote);
-  return exact && fieldValue(candidate.key,candidate.quote,src.category==='Official',readValue,candidate.extracted) === candidate.value && Number.isFinite(candidate.value);
+  const exact = sourceQuotes(src).includes(candidate.quote);
+  return exact && fieldValue(candidate.key,candidate.quote,src.category==='Official',readValue,candidate.extracted) === candidate.value;
+}
+
+export function supportedValue(key,quote,src,proposed=false) {
+  const value=Array.isArray(src.scopeSections)?scopedValue(key,quote,src,proposed):
+    src.specRows?.includes(quote)?tableValue(key,quote):fieldValue(key,quote,src.category==='Official',readValue,proposed);
+  const candidate={key,quote,value,optionId:src.optionId,sourceId:src.id,
+    table:!!(src.specRows?.includes(quote)||quote.startsWith('|')),extracted:proposed};
+  return value!==null&&validateClaim(candidate,[src])?value:null;
 }
 export function evaluate(options, profile, sources, now, extracted=[]) {
   const rows = {};
@@ -98,21 +189,11 @@ export function evaluate(options, profile, sources, now, extracted=[]) {
     for (const option of options) {
       const claims = [];
       for (const s of sources.filter(s => s.optionId === option.id)) {
-        for (const quote of s.specRows || []) {
-          const value=tableValue(key,quote);
-          if(value!==null && s.excerpt.includes(quote) && !otherModel(quote,option.name))
-            claims.push({key,optionId:option.id,sourceId:s.id,quote,value,table:true});
-        }
-        for (const quote of new Set([...statements(s.excerpt),...blocks(s.excerpt)])) {
-          const value = fieldValue(key,quote,s.category==='Official',readValue);
-          const claim = {
-            key,
-            optionId: option.id,
-            sourceId: s.id,
-            quote,
-            value
-          };
-          if (value !== null && validateClaim(claim, sources)) claims.push(claim);
+        for (const quote of new Set([...(s.specRows||[]),...sourceQuotes(s)])) {
+          const value=supportedValue(key,quote,s);
+          if(value===null)continue;
+          claims.push({key,optionId:option.id,sourceId:s.id,quote,value,
+            ...(s.specRows?.includes(quote)||quote.startsWith('|')?{table:true}:{})});
         }
       }
       for (const proposal of extracted) {
@@ -154,13 +235,16 @@ export function evaluate(options, profile, sources, now, extracted=[]) {
       const configurationClaims=[];
       if(key==='capacity') {
         for(const claim of claims.filter(c=>c.table)) {
-          const sizes=[...claim.quote.split('—')[0].matchAll(/(\d+)\s*GB\b/ig)].map(m=>Number(m[1])).sort((a,b)=>a-b);
+          const scope=scopeForQuote(sources.find(s=>s.id===claim.sourceId),claim.quote);
+          const valueText=scope?.column?cells(claim.quote.split('\n').at(-1))[scope.column]:claim.quote;
+          const sizes=[...valueText.split('—')[0].matchAll(/(\d+)\s*GB\b/ig)].map(m=>Number(m[1])).sort((a,b)=>a-b);
           if(sizes.length>1) configurationClaims.push({sourceId:claim.sourceId,quote:claim.quote,sizes});
         }
-        for(const src of sources.filter(s=>s.optionId===option.id && s.category==='Official' && !otherModel(s.excerpt,option.name))) {
-          for(const quote of new Set([...statements(src.excerpt),...blocks(src.excerpt)])) {
-            if(!src.excerpt.includes(quote) || /ignore (all|previous)|outdated|wrong model|incorrect/i.test(src.excerpt)) continue;
-            const sizes=storageChoices(quote);
+        for(const src of sources.filter(s=>s.optionId===option.id && s.category==='Official' && (s.scopeSections || !otherModel(s.excerpt,option.name)))) {
+          for(const quote of sourceQuotes(src)) {
+            if(!src.excerpt.includes(quote) || /ignore (all|previous)|outdated|wrong model|incorrect/i.test(src.scopeSections?scopeForQuote(src,quote)?.text||quote:src.excerpt)) continue;
+            const scoped=scopedStorage(src,quote);
+            const sizes=scoped.length?scoped:storageChoices(quote);
             if(sizes.length>1) configurationClaims.push({sourceId:src.id,quote,sizes});
           }
         }
