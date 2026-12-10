@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 export const privateCaps = Object.freeze({ month: 800, day: 120, window: 6, ai: 16 });
 const labels = {
-  month: 'Private monthly searches', day: 'Private daily searches',
+  month: 'Private monthly Tavily credits', day: 'Private daily Tavily credits',
   window: 'Comparison starts per 10 minutes', ai: 'Private daily AI calls'
 };
 

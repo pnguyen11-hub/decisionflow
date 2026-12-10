@@ -23,7 +23,7 @@ export function roleOf(url, option) {
   if (option.url && new URL(option.url).hostname === host) return 'Provided website';
   return 'Other source';
 }
-export function collect(results, option, now, sources, options=[option]) {
+export function collect(results, option, now, sources, options=[option], {extracted=false}={}) {
   for (const item of results.slice(0, 4)) {
     const url = publicURL(item.url);
     if (!url || typeof item.title !== 'string') continue;
@@ -38,8 +38,23 @@ export function collect(results, option, now, sources, options=[option]) {
     // Only the checked scope is used for facts; the original response remains in the raw cache.
     const rows = ['Other source','Independent review','Official','Provided website'].includes(category)
       ? sections.filter(s=>!s.column&&/\b(?:specifications|specs)\b/i.test(title+' '+s.heading)).flatMap(s=>specRows(['# '+title,s.heading,s.text].join('\n'),option.name)) : [];
-    const existing = sources.find(s => s.optionId === option.id && (s.url === url || s.excerpt === excerpt));
-    if (existing) continue;
+    const existing = sources.find(s => s.optionId === option.id && s.url === url);
+    const published=confirmedDate(item.published_date,title,category,excerpt,now);
+    if (existing) {
+      if(extracted && Array.isArray(existing.scopeSections)){
+        const merged=[...new Map([...existing.scopeSections,...sections].map(s=>[JSON.stringify(s),s])).values()];
+        existing.scopeSections=merged;
+        existing.excerpt=[...new Set(merged.map(s=>[s.heading,s.anchor,s.text].filter(Boolean).join('\n')))].join('\n\n');
+        existing.specRows=[...new Set([...(existing.specRows||[]),...rows])];
+        // Do not make older price evidence look fresh because a new capture
+        // lacks a publication date or has a different date.
+        if(existing.published!==published)existing.published=null;
+        existing.extractedAt=now;
+      }
+      continue;
+    }
+    // A different regional duplicate need not appear more than once.
+    if(sources.some(s=>s.optionId===option.id&&s.excerpt===excerpt))continue;
     sources.push({
       id: 's' + (sources.length + 1),
       optionId: option.id,
@@ -48,7 +63,7 @@ export function collect(results, option, now, sources, options=[option]) {
       excerpt,
       specRows:[...new Set(rows)], scopeSections:sections, category, model:option.name,
       retrieved: now,
-      published: confirmedDate(item.published_date,title,category,excerpt,now)
+      published, ...(extracted?{extractedAt:now}:{})
     });
   }
 }

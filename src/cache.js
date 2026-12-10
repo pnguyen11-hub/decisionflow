@@ -46,7 +46,7 @@ export function boundedResults(hits) {
       )
     );
 }
-export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false) {
+export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false, allowExtract=false, reuseCachedExtracts) {
   const post = async (route, data) => {
     const res = await stub.fetch('https://usage/' + route, { method: 'POST', body: JSON.stringify(data) });
     const result = await res.json();
@@ -73,14 +73,15 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     // Reprocess their retained raw search records when available, without a search.
     if(checkpoint?.sources?.some(s=>!Array.isArray(s.scopeSections)))checkpoint=null;
     const entries = new Map();
-    const jobs=[];
-    for (const job of checkpoint?[]:cacheCandidates(options,profile)) {
+    const jobs=[],retainedHits=[];
+    for (const job of cacheCandidates(options,profile)) {
       const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       let hit=(await cache({op:'get',key:k})).value;
       if(!hit && job.query!==job.query.toLowerCase())
         hit=(await cache({op:'get',key:await digest(['basic-full-v2',job.query,job.domains])})).value;
       if(!hit) continue;
-      jobs.push({...job,stage:'cached evidence'});
+      if(checkpoint){retainedHits.push({option:job.option,results:hit.results,retrieved:hit.retrieved});continue;}
+      jobs.push({...job,originalStage:job.stage,stage:'cached evidence'});
       entries.set(job.query,{k,hit});
     }
     if(cacheOnly && !jobs.length && legacyCheckpoint)checkpoint=legacyCheckpoint;
@@ -91,15 +92,31 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       entries.set(job.query,{k,hit:null});
     }
     if(cacheOnly && !jobs.length && !checkpoint?.sources?.length) throw Object.assign(Error('No saved public evidence for these options.'),{status:404});
-    let count = 0;
-    const known = [];
-    for (const job of jobs) {
-      if (alreadyCovered(job, known,profile)) continue;
-      const { hit } = entries.get(job.query);
-      if (hit) collect(hit.results, job.option, hit.retrieved, known, options);
-      else count++;
+    const known=[],cachedHits=[];
+    for(const job of jobs){
+      const hit=entries.get(job.query).hit;
+      if(hit){collect(hit.results,job.option,hit.retrieved,known,options);cachedHits.push({results:hit.results,retrieved:hit.retrieved});}
     }
-    const start = count ? await post('reserve', { phase: 'start', count }) : null;
+    if(!cacheOnly&&cachedHits.length&&reuseCachedExtracts)
+      await reuseCachedExtracts({hits:cachedHits,options,sources:known,cache});
+    // The free-credit gate should not block a comparison already answered by
+    // cached search AND extract content.
+    const count=jobs.filter(job=>!entries.get(job.query).hit&&!alreadyCovered(job,known,profile)).length;
+    const ceiling=cacheOnly?0:Math.min(8,plan.length);
+    let approved=count?Math.min(ceiling,count+(allowExtract?1:0)):0, attempts=0;
+    let start=approved?await post('reserve',{phase:'start',count:approved}):null;
+    // An extraction-only follow-up to cached searches must still pass the
+    // same free allowance and comparison-start gate. Cached replay never does.
+    async function takeTavilySlot() {
+      if(cacheOnly||attempts>=ceiling)throw Object.assign(Error('The combined Tavily research limit was reached.'),{status:429,notDispatched:true});
+      if(!start){
+        approved=1;
+        start=await post('reserve',{phase:'start',count:approved});
+      }
+      if(attempts>=approved)throw Object.assign(Error('The approved Tavily allowance for this run was reached.'),{status:429,notDispatched:true});
+      attempts++;
+    }
+    const remainingTavily=()=>Math.max(0,Math.min(ceiling,approved||1)-attempts);
     async function finish(contacted) {
       try {
         if (!contacted && start?.charged?.length) await post('refund', { charged: start.charged });
@@ -108,7 +125,7 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       }
     }
     return {
-      jobs, finish, retainedSources:checkpoint?.sources,
+      jobs, finish, retainedSources:checkpoint?.sources, retainedHits, takeTavilySlot, remainingTavily,
       saveEvidence:sources=>cache({op:"put",key:checkpointKey,value:{sources}}),
       cache,
       post,

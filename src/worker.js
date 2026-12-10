@@ -1,5 +1,6 @@
 import {checkAnalysis} from './analysis.js';
 import { prepareRun } from './cache.js';
+import { reuseExtracts } from './extraction.js';
 import {
   resolveProfile, criteriaFor,
   validateOptions
@@ -11,7 +12,7 @@ import {
   searchPlan
 } from './sources.js';
 import {
-  tavily,
+  tavily, tavilyExtract,
   ResearchError
 } from './providers.js';
 export {
@@ -64,7 +65,8 @@ async function input(request) {
     throw Error('The request could not be read.');
   }
 }
-export function createWorker(provider = tavily, { getAllowance, reportReady, recordStages } = {}) {
+export function createWorker(provider = tavily, { getAllowance, reportReady, recordStages,
+  extractProvider = provider===tavily?tavilyExtract:null } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -111,7 +113,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
       let run;
       try {
         const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
-        run = await prepareRun(stub, searchPlan(options,profile,interests), options, profile, requestId, cacheOnly);
+        run = await prepareRun(stub, searchPlan(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts);
       } catch(e) {
         return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
       }
@@ -120,7 +122,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         let charge;
         try {
           charge = await run.post('reserve',{phase,count:1});
-          const result = await fn();
+          const result = await fn(charge);
           contacted = true;
           return result;
         } catch(e) {
@@ -162,8 +164,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         if(slot) return runAI(model,input,record,slot);
         return dispatch('ai',()=>runAI(model,input,record,null));
       }};
-      async function fetchEvidence(job) {
-        if(cacheOnly) throw new ResearchError('Cached replay cannot search.',400);
+      async function ensureReady() {
         if(!ready) {
           const stage={stage:'AI readiness',tavilyCredits:0,workersAICalls:0};
           append(stage);
@@ -183,6 +184,11 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
             throw Object.assign(new ResearchError('AI readiness check failed. No search was sent. '+(e.status?'Service status '+e.status+'.':/^AI |^Workers AI is/.test(e.message)?e.message:'Service unavailable.'),503),{preflight:true});
           }
         }
+      }
+      async function fetchEvidence(job) {
+        if(cacheOnly) throw new ResearchError('Cached replay cannot search.',400);
+        await run.takeTavilySlot();
+        await ensureReady();
         const stage={stage:job.stage,optionId:job.option.id,tavilyCredits:0,status:'not sent'};
         stages.push(stage);
         return dispatch('search',async()=>{
@@ -196,7 +202,40 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
             return results;
           } catch(e) {
             stage.status=e.rejectedBeforeSearch?'rejected':'charge unconfirmed';
-            stage.tavilyCredits=e.rejectedBeforeSearch?0:null;
+            stage.tavilyCredits=e.rejectedBeforeSearch?0:(e.providerCredits??null);
+            recordStages?.(stages);
+            throw e;
+          }
+        });
+      }
+      async function fetchExtract(targets) {
+        if(cacheOnly||!extractProvider)throw new ResearchError('Cached replay cannot extract.',400);
+        await run.takeTavilySlot();
+        await ensureReady();
+        const urls=[...new Set(targets.map(t=>t.url))];
+        const stage={stage:'Tavily Extract',tavilyCredits:0,reservedCredits:0,urlCount:urls.length,
+          optionIds:[...new Set(targets.map(t=>t.option.id))],
+          targets:targets.map(t=>({url:t.url,optionId:t.option.id,missing:t.missing})),status:'not sent'};
+        append(stage);
+        return dispatch('extract',async charge=>{
+          stage.status='awaiting provider';stage.tavilyCredits=null;stage.reservedCredits=1;recordStages?.(stages);
+          try {
+            const result=await extractProvider(urls,env);
+            stage.succeeded=result.results.length;stage.failed=result.failed.length;
+            stage.tavilyCredits=result.credits;
+            if(result.confirmedNoCharge){
+              await run.post('refund',{charged:charge.charged});stage.reservedCredits=0;stage.tavilyCredits=0;
+            }
+            // Partial successful batches can report zero now while adding to
+            // the provider's rolling five-URL billing count. Keep one local credit.
+            stage.status=stage.succeeded+' of '+urls.length+' URLs extracted'+
+              (stage.reservedCredits?' · 1 credit reserved in local allowance':' · confirmed no charge');
+            recordStages?.(stages);
+            return result;
+          } catch(e) {
+            stage.status=e.rejectedBeforeSearch?'rejected':'charge unconfirmed';
+            stage.tavilyCredits=e.rejectedBeforeSearch?0:(e.providerCredits??null);
+            if(e.rejectedBeforeSearch)stage.reservedCredits=0;
             recordStages?.(stages);
             throw e;
           }
@@ -209,13 +248,14 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
           try {
             const report = await research({
               options,
-              profile, interests, retainedSources:run.retainedSources, saveEvidence:run.saveEvidence,
+              profile, interests, retainedSources:run.retainedSources, retainedHits:run.retainedHits, saveEvidence:run.saveEvidence,
               recordCachedStage:entry=>{
-                const find=stages.find(s=>s.stage===entry.stage&&s.optionId===entry.optionId);
+                const find=stages.find(s=>s.stage===entry.stage&&s.optionId===entry.optionId&&s.url===entry.url);
                 if(find) {Object.assign(find,entry);recordStages?.(stages);}
                 else append({...entry,tavilyCredits:0,workersAICalls:0});
               },
               plan:run.jobs, ai:offline?null:ai,
+              extract:cacheOnly||!extractProvider?null:fetchExtract, remainingTavily:run.remainingTavily,
               cache: run.cache,
               search: async job => { const result=await run.retrieve(job,fetchEvidence); if(job.stage==='cached evidence') stages.push({stage:job.stage,optionId:job.option.id,tavilyCredits:0}); return result; },
               emit: event => send({

@@ -60,7 +60,7 @@ export class ResearchUsage {
         ['w' + window, phase==='start'?1:0, cap.window, (window + 1) * 600000],
         ['ai' + day, phase==='ai'?count:0, cap.ai, dayEnd]
       ];
-      const names = ['Monthly searches', 'Daily searches', 'Comparison starts per 10 minutes', 'Daily AI calls'];
+      const names = ['Monthly Tavily credits', 'Daily Tavily credits', 'Comparison starts per 10 minutes', 'Daily AI calls'];
       const reasons = [];
       for (const [index, [key, need, limit, end]] of buckets.entries()) {
         const left = Math.max(0, limit - used(key));

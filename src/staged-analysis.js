@@ -45,7 +45,7 @@ export async function checkAnalysis(ai) {
 
 // Rank by criterion, not article order. A unit without its measurement
 // label (e.g. a price in a menu or a number in a benchmark) is not evidence.
-const signals={
+export const signals={
   price:[/\b(?:price|purchase cost|retail|buy for)\b/i,/(?:USD|US\$|\$)\s*\d/i],
   display:[/\b(?:display|screen|diagonal)\b/i,/\d(?:[.\d]+)?[-\s‐‑–]*(?:inch|inches|in)\b/i],
   playback:[/\b(?:video playback|local video|offline video)\b/i,/\d\s*hours?\b/i],

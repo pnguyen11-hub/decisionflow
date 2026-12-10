@@ -15,7 +15,7 @@ import {
 } from '../src/worker.js';
 import { PrivateUsage, limitMessage } from './private-usage.js';
 import {
-  tavily, beforeDispatchFailure,
+  tavily, tavilyExtract, beforeDispatchFailure,
   ResearchError
 } from '../src/providers.js';
 
@@ -74,6 +74,7 @@ export async function freeSearchBudget(config, count, call = fetch, snapshot = {
 export async function privateResearch(body, config, {
   call = fetch,
   search = tavily,
+  extract = search===tavily?(urls,env)=>tavilyExtract(urls,env,call):null,
   cacheScope = "",
   stats = {
     searches: 0,
@@ -160,8 +161,12 @@ export async function privateResearch(body, config, {
     stats.searches++;
     return results;
   }, {
+    extractProvider:extract?async(urls,env)=>{
+      stats.extractions=(stats.extractions||0)+1;
+      return extract(urls,env);
+    }:null,
     async getAllowance() {
-      if (stats.searches) await checkFree(0);
+      if (stats.searches||stats.extractions) await checkFree(0);
       try { return getAllowance(); } catch { return { ...providerSnapshot }; }
     },
     recordStages(stages) {
