@@ -65,11 +65,38 @@ export function previousPlan(options, profile) {
   return plan;
 }
 
-export function searchPlan(options,profile) {
+export function researchInterests(context='',budget='') {
+  return {
+    price: budget!=='' || /\b(?:price|pricing|cost|value|affordable|budget)\b/i.test(context),
+    review: /\b(?:performance|tests?|benchmarks?|reviews?|battery|reliability)\b/i.test(context),
+    owner: /\b(?:everyday|daily|personal use|owners?|reddit|experience|comfort|reliability)\b/i.test(context)
+  };
+}
+export function searchPlan(options,profile,interests={}) {
   const primary=previousPlan(options,profile).slice(0,options.filter(o=>!ambiguous(o.name)).length);
   const topic=({housing:'rent floor area lease',service:'pricing terms',transport:'fares travel time',general:'cost features'})[profile] || 'technical specifications';
-  return [
-    ...primary.map(j=>({...j,stage:'specifications',query:'"'+j.option.name+'" '+topic})),
-    ...primary.map(j=>({...j,stage:'missing evidence',domains:[],query:'"'+j.option.name+'" '+topic+' review measurements'}))
-  ];
+  const jobs=primary.map(j=>({...j,stage:'specifications',query:'"'+j.option.name+'" '+topic}));
+  const topics={price:'current price matching configuration condition',review:'independent review measured performance testing',owner:'firsthand ownership experience daily use'};
+  const targets=Object.keys(topics).filter(k=>interests?.[k]===true);
+  if(!targets.length) targets.push('missing evidence');
+  for(let round=0;round<targets.length && jobs.length<8;round++) {
+    for(const [i,j] of primary.entries()) {
+      if(jobs.length===8) break;
+      const stage=targets[(round+(primary.length*targets.length+primary.length>8?i:0))%targets.length];
+      jobs.push({...j,stage,domains:stage==='owner'?['reddit.com']:[],query:'"'+j.option.name+'" '+(topics[stage]||topic+' review measurements')});
+    }
+  }
+  if (targets[0] !== 'missing evidence') {
+    for (const job of primary) {
+      if (jobs.length >= 8) break;
+      jobs.push({...job,stage:'missing evidence',domains:[],query:'"'+job.option.name+'" '+topic+' review measurements'});
+    }
+  }
+  return jobs;
+}
+
+export function cacheCandidates(options,profile) {
+  const all = [...previousPlan(options,profile), ...searchPlan(options,profile)];
+  for (const stage of ['price','review','owner']) all.push(...searchPlan(options,profile,{[stage]:true}));
+  return [...new Map(all.map(job=>[job.query,job])).values()];
 }

@@ -90,13 +90,14 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
       if (!await authorized(request.headers.get('authorization'), env.DECISIONFLOW_ACCESS_CODE)) return json({
         error: 'Check your access code.'
       }, 401);
-      let options, profile, requestId, cacheOnly, offline;
+      let options, profile, requestId, cacheOnly, offline, interests;
       try {
         const body = await input(request);
         offline=body?.action==='replay';
         cacheOnly=offline || body?.action==='retry-analysis';
         if ((!cacheOnly && body?.action !== 'research') || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
           throw new ResearchError('Use the final Research button to authorize this request.', 400);
+        interests=body.interests;
         requestId = body.requestId;
         options = validateOptions(body?.options);
         profile = resolveProfile(options.map(o => o.name), body?.profile);
@@ -108,7 +109,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
       let run;
       try {
         const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
-        run = await prepareRun(stub, searchPlan(options,profile), options, profile, requestId, cacheOnly);
+        run = await prepareRun(stub, searchPlan(options,profile,interests), options, profile, requestId, cacheOnly);
       } catch(e) {
         return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
       }

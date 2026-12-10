@@ -1,3 +1,4 @@
+import {observations,observationKind} from '../public/lib/observations.js';
 import {evaluate} from '../public/lib/evidence.js';
 import {specRows} from '../public/lib/spec-tables.js';
 export { matchesOption } from '../public/lib/identity.js';
@@ -55,7 +56,16 @@ export function alreadyCovered(job,sources,profile) {
   if (job.stage==='cached evidence' || job.stage==='offline replay') return false;
   if (profile && job.stage) {
     const rows=evaluate([job.option],profile,sources,new Date().toISOString());
-    return Object.values(rows).filter(row=>row[job.option.id]?.value!=null).length>=2;
+    // Only a cached matching price search establishes that current offers were checked.
+    if (job.stage === 'price') return false;
+    if(job.stage==='review' || job.stage==='owner') {
+      const kind=job.stage==='review'?'Independent test':'Owner experience';
+      return sources.some(s=>s.optionId===job.option.id && observations(s).some(q=>observationKind(s,q)===kind));
+    }
+    const specs=Object.entries(rows).filter(([key])=>!['price','monthly','rent'].includes(key));
+    const known=specs.filter(([,row])=>row[job.option.id]?.value!=null).length;
+    return specs.length>0 && known>=Math.min(specs.length,Math.max(3,Math.ceil(specs.length*0.75)));
+
   }
   const category = job.query.endsWith('independent review measured results limitations') ? 'Independent review' :
     job.domains[0] === 'reddit.com' ? 'Community' : null;

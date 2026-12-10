@@ -78,6 +78,18 @@ class PrivateHTTP(unittest.TestCase):
         }
         return self.request("POST", "/api/research", headers, data)
 
+    def test_recovered_preview_requires_its_session_and_blocks_research(self):
+        self.server.recovered = b'{"version":1}'
+        headers = {"Cookie": "df_replay_session=qa-session"}
+        self.assertEqual(self.request("GET", "/api/recovered")[0], 403)
+        self.assertEqual(self.request("GET", "/api/recovered", {"Cookie":"df_private_session=qa-session"})[0], 403)
+        self.assertEqual(self.request("GET", "/api/recovered", {**headers,"Host":"other.example"})[0], 403)
+        status, response_headers, data = self.request("GET", "/api/recovered", headers)
+        self.assertEqual((status,data), (200,self.server.recovered))
+        self.assertIn(b"Cache-Control: no-store",response_headers)
+        self.assertEqual(self.post(headers)[0],403)
+        self.assertIn(b"#recovered",self.request("GET","/start/qa-start")[1])
+
     def test_browser_launch(self):
         status, headers, _ = self.request("GET", "/start/qa-start")
         self.assertEqual(status, 303)

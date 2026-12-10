@@ -227,3 +227,32 @@ test('secondary source extraction follows the named parent section across tables
   const rows=specRows(text,'Atlas 4');
   assert.deepEqual(rows.map(q=>tableValue('grams',q)??tableValue('display',q)),[170,6.1]);
 });
+
+test('two measurements leave phone gaps; value and everyday use keep distinct search slots',async()=>{
+  const {researchInterests,searchPlan,cacheCandidates}=await import('../public/lib/research-plan.js');
+  const {alreadyCovered}=await import('../src/sources.js');
+  const interests=researchInterests('Everyday personal use. Price-to-performance matters.');
+  const jobs=searchPlan(options,'phone',interests);
+  assert.equal(jobs.length,8);
+  const stages=jobs.filter(j=>j.option.id===options[0].id);
+  assert.deepEqual(stages.map(j=>j.stage),['specifications','price','review','owner']);
+  assert.deepEqual(stages[3].domains,['reddit.com']);
+  const src={id:'s1',optionId:'o1',title:'iPhone 15',model:'iPhone 15',category:'Official',
+    excerpt:'Weight: 171 grams; Video playback: Up to 20 hours.'};
+  for(const job of stages) assert.equal(alreadyCovered(job,[src],'phone'),false);
+  const full=await replay();
+  assert.equal(alreadyCovered(stages[0],full.sources,'phone'),true);
+  assert.equal(alreadyCovered(stages[3],full.sources,'phone'),false);
+  assert.ok(jobs.every(j=>cacheCandidates(options,'phone').some(other=>other.query===j.query)));
+});
+
+test('shopping questions and older phones do not count as ownership of the requested model',async()=>{
+  const {replayFindings}=await import('../public/lib/observations.js');
+  const mk=(id,title,excerpt)=>({id,model:'iPhone 16',category:'Community',optionId:'o2',title,excerpt});
+  const sources=[mk('s1','How is your experience with the iPhone 16?',
+    'I am deciding between the 15 and 16 (coming from an 11).'),
+    mk('s2','I bought an iPhone 16 and found the change small.',
+      'My iPhone XR still almost works like it was brand new.')];
+  const stale=sources.map(s=>({sourceId:s.id,quote:s.excerpt}));
+  assert.deepEqual(replayFindings(sources,stale).map(f=>f.quote),[sources[1].title]);
+});

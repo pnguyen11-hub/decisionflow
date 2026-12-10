@@ -1,3 +1,4 @@
+import { replayFindings } from './lib/observations.js';
 import {
   html,
   main,
@@ -12,7 +13,7 @@ import {
   defaultSettings
 } from './lib/scoring.js';
 import {
-  saved
+  saved, validReport
 } from './lib/storage.js';
 import {
   comparison
@@ -24,6 +25,7 @@ import {
   renderReport
 } from './ui/report.js';
 const home = main.innerHTML;
+let recovered;
 let current = null,
   refreshDraft = null,
   focusSource = '',
@@ -65,6 +67,7 @@ function route() {
         current = null;
       }
     }
+    if (!current && recovered?.id === id) current = {report:recovered, settings:defaultSettings(recovered)};
     if (!current) {
       identity('Report unavailable');
       mount(main,
@@ -103,5 +106,25 @@ document.querySelector('.skip').onclick = e => {
   e.preventDefault();
   main.focus();
 };
-window.addEventListener('hashchange', route);
-route();
+async function start() {
+  if (document.querySelector('meta[name="df-private"]')?.content === 'recovered') {
+    try {
+      const response = await fetch('/api/recovered', {cache:'no-store'});
+      if (!response.ok) throw Error();
+      const report = await response.json();
+      if (!validReport(report)) throw Error();
+      report.findings = replayFindings(report.sources, report.findings);
+      recovered = report;
+      if (location.hash === '#recovered' || !location.hash) {
+        history.replaceState(null, '', '#report/' + report.id);
+      }
+    } catch {
+      mount(main, html`<div class="wrap page"><h1>Unable to open the recovered report.</h1><p>Choose the JSON report produced by DecisionFlow and reopen the private preview.</p></div>`);
+      focusTitle();
+      return;
+    }
+  }
+  window.addEventListener('hashchange', route);
+  route();
+}
+start();

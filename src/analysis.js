@@ -1,37 +1,12 @@
+import { replayFindings } from '../public/lib/observations.js';
 import { benchmarkPairs } from './benchmarks.js';
 import { blocks } from '../public/lib/grounding.js';
 import { validateClaim } from '../public/lib/evidence.js';
 import { criteriaFor, metrics } from '../public/lib/domain.js';
 import { digest } from './cache.js';
 
-const sections = /[;\n]+|(?<=[.!?])\s+/;
-function finding(source, quote) {
-  if (
-    typeof quote !== 'string' ||
-    quote.length < 15 ||
-    quote.length > 280 ||
-    !source.excerpt.includes(quote) ||
-    !source.excerpt.split(sections).some((s) => s.trim() === quote) ||
-    /[?]|\b(?:ignore (?:all|previous)|system prompt|rumou?r|allegedly|unconfirmed)\b/i.test(quote)
-  )
-    return;
-  let kind;
-  if (
-    source.category === 'Community' &&
-    /\b(?:I|my|I've|we)\b/i.test(quote) &&
-    !/\b(?:should I|want to know|looking for|anyone know)\b/i.test(quote)
-  )
-    kind = 'Owner experience';
-  else if (source.category === 'Independent review')
-    kind =
-      /\b(?:tested|measured|our test|benchmark)\b/i.test(quote) && /\d/.test(quote)
-        ? 'Independent test'
-        : 'Review observation';
-  if (kind) return { kind, sourceId: source.id, optionId: source.optionId, quote };
-}
 export function validateAnalysis(data, sources, keys) {
-  const facts = [],
-    findings = [];
+  const facts = [];
   for (const f of (Array.isArray(data?.facts) ? data.facts : []).slice(0, 100)) {
     if (!f || !keys.includes(f.key)) continue;
     const fact = {
@@ -44,26 +19,7 @@ export function validateAnalysis(data, sources, keys) {
     };
     if (validateClaim(fact, sources)) facts.push(fact);
   }
-  function add(id, quote) {
-    const src = sources.find((s) => s.id === id);
-    const item = src && finding(src, quote);
-    if (
-      !item ||
-      findings.filter((f) => f.sourceId === id).length >= 2 ||
-      findings.some((f) => f.quote === item.quote)
-    )
-      return;
-    findings.push(item);
-  }
-  for (const f of (Array.isArray(data?.findings) ? data.findings : []).slice(0, 24))
-    if (f) add(f.sourceId, f.quote);
-  for (const s of sources) {
-    if (findings.some((f) => f.sourceId === s.id)) continue;
-    for (const text of s.excerpt.split(sections)) {
-      add(s.id, text.trim());
-      if (findings.some((f) => f.sourceId === s.id)) break;
-    }
-  }
+  const findings = replayFindings(sources, Array.isArray(data?.findings) ? data.findings.slice(0,24) : []);
   const highlights = [
     ...new Set(
       (Array.isArray(data?.highlights) ? data.highlights : []).filter((id) =>
@@ -116,7 +72,7 @@ export async function analyze(sources, options, profile, ai, cache, warnings) {
     text: e.text.slice(0, Math.ceil(limit / 2)),
     fields: e.fields.slice(0, Math.floor(limit / 2))
   }));
-  const key = await digest(['validated-analysis-2', profile, options, input]);
+  const key = await digest(['validated-analysis-3', profile, options, input]);
   const cached = cache && (await cache({ op: 'get', key })).value;
   if (cached) return {...validateAnalysis(cached,sources,keys),analysisStatus:{state:'cached'}};
   try {

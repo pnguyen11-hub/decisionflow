@@ -44,6 +44,8 @@ def run():
             review()
             page.locator('summary').filter(has_text="Personal goals").click()
             page.locator('[name=context]').fill("Everyday personal use. Price-to-performance matters.")
+            expect(page.locator('#estimate')).to_contain_text("8 Tavily")
+            expect(page.locator('#estimate')).to_contain_text("1 readiness check + 1 analysis")
             page.locator('#run').press("Enter")
             page.evaluate("document.querySelector('form').requestSubmit()")
             page.evaluate("document.querySelector('#run').click()")

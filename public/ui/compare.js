@@ -1,4 +1,4 @@
-import { searchPlan } from '../lib/research-plan.js';
+import { researchInterests, searchPlan } from '../lib/research-plan.js';
 import { allowanceView } from './allowance.js';
 import {
   html,
@@ -44,6 +44,7 @@ export function comparison(onReport, old) {
     (['127.0.0.1','localhost'].includes(location.hostname) && new URLSearchParams(location.search).get('preview')==='local' ? 'restart':'');
   const localMessage={
     locked:'Open the browser from Preview.command to unlock private web research.',
+    recovered:'This preview only opens cached evidence.',
     setup:'Connect Tavily and Workers AI in the Preview.command window, then reopen the preview.',
     restart:'Close the old preview window in Terminal and reopen the updated Preview.command.'
   }[privateState];
@@ -214,8 +215,8 @@ export function comparison(onReport, old) {
         'Compared with monthly rent or monthly cost.' : 'Compared with the purchase price.';
     }
     function estimate() {
-      const n = searchPlan(options, els.profile.value).length;
-      form.querySelector('#estimate').textContent = els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and up to 2 Workers AI calls (readiness and analysis). Cached evidence can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and 1 Workers AI call.' : 'Maximum cost: 0 credits and 0 AI calls.';
+      const n = searchPlan(options, els.profile.value, researchInterests([els.context.value,els.requirements.value].join(' '),els.budget.value)).length;
+      form.querySelector('#estimate').textContent = privateState === 'recovered' ? 'Maximum usage is 0 Tavily credits and 0 Workers AI calls, including readiness.' : els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and 2 Workers AI calls at most (1 readiness check + 1 analysis). Cached evidence can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and 1 Workers AI call.' : 'Maximum cost: 0 credits and 0 AI calls.';
     }
     els.profile.onchange = () => { criteria(); estimate(); };
     criteria();
@@ -227,6 +228,7 @@ export function comparison(onReport, old) {
         focusTitle();
       }
     };
+    form.oninput=estimate;
     form.onchange = () => {
       estimate();
       main.querySelector('#codebox').hidden = Boolean(privateState) || !['live','replay','retry-analysis'].includes(els.method.value);
@@ -267,7 +269,7 @@ export function comparison(onReport, old) {
             },
             body: JSON.stringify({
               action: researchAction, requestId: crypto.randomUUID(), options,
-              profile: draft.profile
+              interests:researchInterests([draft.context,draft.requirements].join(' '),draft.budget), profile: draft.profile
             })
           });
           const raw = await readStream(resp, ev => {

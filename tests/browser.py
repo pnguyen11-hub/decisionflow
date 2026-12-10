@@ -378,7 +378,7 @@ js("window.testFetch=window.fetch; window.fetch=(url,opts)=>JSON.parse(opts.body
 click("#back")
 click("details.preferences summary")
 click("[data-check-allowance]")
-check("Checking allowance shows the account balance and local resets", "document.querySelector('[data-allowance]').textContent.includes('1000 of 1000') && document.querySelector('[data-allowance]').textContent.includes('118 of 120') && document.querySelector('[data-allowance]').textContent.includes('Resets')")
+check("Checking allowance shows the account balance and local resets", "document.querySelector('[data-allowance]').textContent.includes('1000 of 1000') && document.querySelector('[data-allowance]').textContent.includes('116 of 120') && document.querySelector('[data-allowance]').textContent.includes('Resets')")
 click("#options button[type=submit]")
 click("#run")
 check("Names alone produce an interactive private report", "document.querySelector('.reporthead h1')?.textContent==='iPhone 15 vs iPhone 16'",10)

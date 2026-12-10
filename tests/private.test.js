@@ -192,11 +192,11 @@ test('private Worker uses both providers from two names, overrides stale device 
     assert.equal(report.profile, 'phone');
     assert.equal(report.rows.grams.o1.value, 171);
     assert.deepEqual(report.highlights, ['s1']);
-    assert.equal(report.allowance.day.remaining, privateCaps.day - 2);
+    assert.equal(report.allowance.day.remaining, privateCaps.day - 4);
     assert.doesNotMatch(JSON.stringify(report), /mock-tavily|mock-cf|Thunderbolt/);
   }
   assert.equal((await run()).status,200);
-  assert.equal(searches,2);
+  assert.equal(searches,4);
   assert.equal(ai,2);
 });
 test('unconfigured private preview does not call either provider', async () => {
@@ -341,7 +341,7 @@ test('failed analysis leaves raw evidence for an offline replay with no service 
   const r=await readStream(await privateResearch(body('research'),env,{search,call,stats}),()=>{});
   assert.equal(r.analysisStatus.state,'failed');
   assert.match(r.analysisStatus.reason,/invalid JSON/);
-  assert.deepEqual(r.stages.map(s=>s.tavilyCredits),[0,1,1,0]);
+  assert.deepEqual(r.stages.map(s=>s.tavilyCredits),[0,1,1,1,1,0]);
   const forbidden=()=>assert.fail('offline replay contacted a provider');
   const saved=await readStream(await privateResearch(body('replay'),env,{search:forbidden,call:forbidden}),()=>{});
   assert.equal(saved.rows.grams.o1.value,170);

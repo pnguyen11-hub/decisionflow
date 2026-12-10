@@ -87,6 +87,8 @@ function researchFindings(r) {
     <ul class="findings">${selected.map(f=>html`<li><b>${r.options.find(o=>o.id===f.optionId)?.name}</b> · ${f.kind}. ${f.quote} ${sourceButton(f.sourceId)}</li>`)}</ul></section>`;
 }
 function stageUsage(report) {
+  if (report.replay && report.tavilyCredits === 0 && report.workersAICalls === 0)
+    return html`<p class="fine">Rebuilt from cached evidence · 0 Tavily credits · 0 Workers AI calls, including readiness.</p>`;
   if (!report.stages?.length) return '';
   return html`<details class="preferences"><summary>Credits used by stage</summary><ul>${report.stages.map(x=>html`<li>${x.optionId?report.options.find(o=>o.id===x.optionId)?.name+' · ':''}${x.stage} · ${x.tavilyCredits??'unknown'} Tavily credits ${x.status?'('+x.status+')':''}</li>`)}</ul></details>`;
 }

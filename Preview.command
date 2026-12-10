@@ -49,10 +49,13 @@ class Preview(SimpleHTTPRequestHandler):
     def correct_host(self):
         return self.headers.get_all("Host") == [self.server.host_header]
 
+    def cookie_name(self):
+        return "df_replay_session" if getattr(self.server, "recovered", None) else "df_private_session"
+
     def authenticated(self):
         try:
             cookie = SimpleCookie(self.headers.get("Cookie", "")).get(
-                "df_private_session"
+                self.cookie_name()
             )
             return (
                 cookie is not None
@@ -82,18 +85,27 @@ class Preview(SimpleHTTPRequestHandler):
             self.send_response(303)
             self.send_header(
                 "Set-Cookie",
-                "df_private_session="
+                self.cookie_name() + "="
                 + self.server.session
                 + "; HttpOnly; SameSite=Strict; Path=/",
             )
-            self.send_header("Location", "/?preview=local#new")
+            start = "recovered" if getattr(self.server, "recovered", None) else "new"
+            self.send_header("Location", "/?preview=local#" + start)
             self.end_headers()
             return
+        if path == "/api/recovered":
+            if not self.authenticated():
+                return self.fail(403, "Open the private preview from its launcher.")
+            replay = getattr(self.server, "recovered", None)
+            if not replay:
+                return self.fail(404, "No recovered report was selected.")
+            return self.reply(200, replay)
         if path in ("/", "/index.html"):
             state = (
                 "locked"
                 if not self.authenticated()
-                else ("connected" if self.server.config else "setup")
+                else ("recovered" if getattr(self.server, "recovered", None) else
+                      "connected" if self.server.config else "setup")
             )
             doc = (
                 (ROOT / "index.html")
@@ -125,6 +137,8 @@ class Preview(SimpleHTTPRequestHandler):
             return self.fail(
                 403, "Open the private browser session from Preview.command."
             )
+        if getattr(self.server, "recovered", None):
+            return self.fail(403, "This preview only opens cached evidence.")
         if not self.server.config:
             return self.fail(
                 503,
@@ -203,20 +217,37 @@ def main():
         "--setup", action="store_true", help="Reconnect provider accounts on this Mac."
     )
     parser.add_argument("--port", type=int, default=4173)
+    parser.add_argument("--recovered", type=Path, help="Open a local replay JSON with providers disabled.")
+    parser.add_argument("--goals", default="", help="Restore missing goals for a recovered report.")
     args = parser.parse_args()
-    node = node_runtime()
-    config = load_config(args.setup)
+    recovered = None
+    if args.recovered:
+        if args.recovered.stat().st_size > 2_000_000:
+            parser.error("This report exceeds the 2 MB limit.")
+        try:
+            report = json.loads(args.recovered.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeError):
+            parser.error("Choose the recovered DecisionFlow JSON report.")
+        if not isinstance(report, dict) or report.get("version") != 1 or not report.get("sources"):
+            parser.error("Choose the recovered DecisionFlow JSON report.")
+        if not report.get("context"):
+            report["context"] = args.goals[:600]
+        recovered = json.dumps(report).encode()
+    node = None if recovered else node_runtime()
+    config = None if recovered else load_config(args.setup)
     handler = partial(Preview, directory=ROOT)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
     except OSError as error:
-        if error.errno != errno.EADDRINUSE or args.port != 4173:
+        if error.errno == errno.EADDRINUSE and recovered:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        elif error.errno != errno.EADDRINUSE or args.port != 4173:
             raise
-        server = ThreadingHTTPServer(("127.0.0.1", 4174), handler)
-        print(
-            "The old preview is using port 4173. This private session is on port 4174."
-        )
+        else:
+            server = ThreadingHTTPServer(("127.0.0.1", 4174), handler)
+            print("The old preview is using port 4173. This private session is on port 4174.")
     with server:
+        server.recovered = recovered
         server.config = {}
         if config:
             os.umask(0o077)

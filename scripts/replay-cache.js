@@ -2,7 +2,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
-import {previousPlan,searchPlan} from '../public/lib/research-plan.js';
+import {cacheCandidates} from '../public/lib/research-plan.js';
 import {validateOptions,profileFor} from '../public/lib/domain.js';
 import {digest} from '../src/cache.js';
 import {research} from '../src/research.js';
@@ -13,7 +13,7 @@ const db=new DatabaseSync(process.env.DECISIONFLOW_USAGE_DB || join(homedir(),'.
 const hits=new Map(), plan=[];
 try {
   const read=db.prepare('SELECT v FROM research_cache WHERE k=?');
-  for(const job of [...previousPlan(options,profile),...searchPlan(options,profile)]) {
+  for(const job of cacheCandidates(options,profile)) {
     const key=await digest(['basic-full-v2',job.query,job.domains]);
     const row=read.get('data:'+key) || read.get('data:'+await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]));
     if(row && !hits.has(job.query)) { hits.set(job.query,JSON.parse(row.v));plan.push({...job,stage:'offline replay'}); }

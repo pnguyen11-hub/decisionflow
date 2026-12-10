@@ -1,4 +1,4 @@
-import {previousPlan} from '../public/lib/research-plan.js';
+import {cacheCandidates} from '../public/lib/research-plan.js';
 import { collect, alreadyCovered } from './sources.js';
 // The caller wraps each operation in a SQLite transaction (local or Durable Object).
 const week = 7 * 86400000;
@@ -68,14 +68,20 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
   try {
     const entries = new Map();
     const jobs=[];
-    for (const job of [...previousPlan(options,profile),...plan]) {
+    for (const job of cacheCandidates(options,profile)) {
       const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       let hit=(await cache({op:'get',key:k})).value;
       if(!hit && job.query!==job.query.toLowerCase())
         hit=(await cache({op:'get',key:await digest(['basic-full-v2',job.query,job.domains])})).value;
-      if(!hit && (cacheOnly || !job.stage)) continue;
-      jobs.push(hit ? {...job,stage:'cached evidence'} : job);
+      if(!hit) continue;
+      jobs.push({...job,stage:'cached evidence'});
       entries.set(job.query,{k,hit});
+    }
+    if (!cacheOnly) for (const job of plan) {
+      if (entries.has(job.query)) continue;
+      const k = await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
+      jobs.push(job);
+      entries.set(job.query,{k,hit:null});
     }
     if(cacheOnly && !jobs.length) throw Object.assign(Error('No saved public evidence for these options.'),{status:404});
     let count = 0;
