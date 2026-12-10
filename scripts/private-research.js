@@ -74,6 +74,7 @@ export async function freeSearchBudget(config, count, call = fetch, snapshot = {
 export async function privateResearch(body, config, {
   call = fetch,
   search = tavily,
+  cacheScope = "",
   stats = {
     searches: 0,
     aiResponded: false
@@ -106,7 +107,11 @@ export async function privateResearch(body, config, {
       get: () => ({
         async fetch(url, init) {
           const msg = JSON.parse(init.body);
-          if (url.endsWith('/cache')) return Response.json(ledger.cache(msg));
+          if (url.endsWith('/cache')) {
+            // Controlled evaluation uses a fresh cache namespace, while sharing the real allowance ledger.
+            if (cacheScope && msg.key) msg.key = cacheScope + ':' + msg.key;
+            return Response.json(ledger.cache(msg));
+          }
           if (url.endsWith('/refund')) {
             ledger.refund(msg.charged);
             return Response.json({ok:true});
