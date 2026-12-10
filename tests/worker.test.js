@@ -53,6 +53,7 @@ function bindings(extra = {}) {
     }
   };
   const env = {
+    DECISIONFLOW_AI_ACCOUNT_SNAPSHOT:JSON.stringify({used:0,freePlan:true,exclusive:true,checkedAt:new Date().toISOString()}),
     DECISIONFLOW_ACCESS_CODE: 'fixture-only',
     AI:{run:async(_,input)=>aiFixture(input)},
     TAVILY_API_KEY: 'fixture-only',

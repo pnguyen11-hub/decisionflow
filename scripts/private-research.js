@@ -14,6 +14,7 @@ import {
   createWorker
 } from '../src/worker.js';
 import { PrivateUsage, limitMessage } from './private-usage.js';
+import { readLegacyAudit, parseAccountSnapshot } from './private-ai-audit.js';
 import {
   tavily, tavilyExtract, beforeDispatchFailure,
   ResearchError
@@ -84,7 +85,10 @@ export async function privateResearch(body, config, {
   if (config.DECISIONFLOW_FREE_ONLY !== '1' || !config.TAVILY_API_KEY ||
     !/^[a-f0-9]{32}$/i.test(config.CLOUDFLARE_ACCOUNT_ID || '') || !config.CLOUDFLARE_AI_TOKEN)
     return problem('Connect Tavily and Workers AI in Preview.command to start private web research.', 503);
-  const ledger = new PrivateUsage(config.DECISIONFLOW_USAGE_DB);
+  const ledger = new PrivateUsage(config.DECISIONFLOW_USAGE_DB,Date.now,{
+    snapshot:parseAccountSnapshot(config.DECISIONFLOW_AI_ACCOUNT_SNAPSHOT),
+    legacyAudit:readLegacyAudit(config.DECISIONFLOW_AI_LEGACY_AUDIT)
+  });
   const localCode = randomUUID();
   const snapshotKey = 'last-free-allowance';
   const providerSnapshot = ledger.cache({op:'get', key:snapshotKey}).value || {};
@@ -113,17 +117,28 @@ export async function privateResearch(body, config, {
             if (cacheScope && msg.key) msg.key = cacheScope + ':' + msg.key;
             return Response.json(ledger.cache(msg));
           }
+          const route=new URL(url).pathname;
+          if(route.startsWith('/ai-')){
+            const result=ledger.ai(route.slice(4),msg);
+            if(!result.ok){
+              stats.blockedBy=result.blockedBy||[];
+              return problem(result.error,result.status||429,{allowance:getAllowance(),blockedBy:result.blockedBy});
+            }
+            return Response.json(result);
+          }
           if (url.endsWith('/refund')) {
             ledger.refund(msg.charged);
             return Response.json({ok:true});
           }
           const {count,phase} = msg;
+          if(!['start','search','extract'].includes(phase)||!Number.isInteger(count)||count<0||count>8)
+            return problem('Invalid research credit request.',400);
           if (phase === 'start') {
             const failed = await checkFree(count);
             if (failed) return problem((await failed.json()).error, failed.status, {allowance:getAllowance()});
           }
           const needed = phase === 'start' ? {month:count,day:count,window:1} :
-            phase === 'ai' ? {ai:count} : {month:1,day:1};
+            {month:1,day:1};
           const start = ledger.change(needed, phase === 'start' ? {window:1} : needed);
           if (start.blocked.length) {
             stats.blockedBy = start.blocked;
@@ -146,11 +161,15 @@ export async function privateResearch(body, config, {
           },
           body: JSON.stringify(input)
         }).catch(error => { throw Object.assign(Error('AI could not be reached.'), {rejectedBeforeSearch:beforeDispatchFailure(error),notDispatched:beforeDispatchFailure(error)}); });
+        // An error response can still report usage. Reconcile that amount
+        // instead of treating a charged rejection as zero.
+        const data=await reply.json().catch(()=>null);
+        const n=data?.result?.usage?.neurons??data?.usage?.neurons;
+        const providerNeurons=typeof n==='number'&&Number.isFinite(n)&&n>=0?n:undefined;
         if ([400,401,403,404,422,429].includes(reply.status))
-          throw Object.assign(new ResearchError('Workers AI rejected the request. The sourced comparison is available.', reply.status === 429 ? 429 : 503), {rejectedBeforeSearch:true,providerStatus:reply.status});
-        if (!reply.ok) throw Object.assign(new ResearchError('AI service returned HTTP '+reply.status+'.',reply.status),{providerStatus:reply.status});
-        const data = await reply.json();
-        if (data.success !== true) throw Error('AI unavailable');
+          throw Object.assign(new ResearchError('Workers AI rejected the request. The sourced comparison is available.', reply.status === 429 ? 429 : 503), {rejectedBeforeSearch:providerNeurons===undefined,providerStatus:reply.status,providerNeurons});
+        if (!reply.ok) throw Object.assign(new ResearchError('AI service returned HTTP '+reply.status+'.',reply.status),{providerStatus:reply.status,providerNeurons});
+        if (data?.success !== true) throw Object.assign(Error('AI unavailable'),{providerNeurons});
         stats.aiResponded = true;
         return data.result;
       }

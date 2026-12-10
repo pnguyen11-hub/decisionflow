@@ -1,7 +1,18 @@
 // Upper estimate at the tested Llama rates. Token count is bounded conservatively
 // by request bytes plus protocol overhead, and each completion has a hard cap.
 export const maxRequestBytes=24000;
+export const dailyNeuronCap=8000;
+export const freeNeuronLimit=10000;
 const neurons=output=>Math.ceil(((maxRequestBytes+512)*4119+output*34868)/1000000);
+export function aiBudgetSlots(optionIds,readiness=true) {
+  const slots=[
+    ...(readiness?[{key:'readiness',maxTokens:80}]:[]),
+    ...optionIds.map(id=>({key:'fact:'+id,maxTokens:900})),
+    {key:'insights',maxTokens:128}
+  ];
+  return slots.map(s=>({...s,estimate:neurons(s.maxTokens)}));
+}
 export function aiBudget(optionCount,readiness=true) {
-  return {calls:optionCount+1+(readiness?1:0),neurons:optionCount*neurons(900)+neurons(128)+(readiness?neurons(80):0)};
+  const slots=aiBudgetSlots(Array.from({length:optionCount},(_,i)=>'o'+(i+1)),readiness);
+  return {calls:slots.length,neurons:slots.reduce((n,s)=>n+s.estimate,0)};
 }

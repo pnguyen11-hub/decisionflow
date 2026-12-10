@@ -1,6 +1,7 @@
 """Exercise the local HTTP handler and actual Worker subprocess without paid calls."""
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import runpy
 import socket
@@ -31,6 +32,8 @@ class PrivateHTTP(unittest.TestCase):
                 "CLOUDFLARE_ACCOUNT_ID": "1" * 32,
                 "CLOUDFLARE_AI_TOKEN": "fixture",
                 "DECISIONFLOW_FREE_ONLY": "1",
+                "DECISIONFLOW_AI_ACCOUNT_SNAPSHOT": json.dumps({"used":0,"freePlan":True,"exclusive":True,
+                    "checkedAt":datetime.now(timezone.utc).isoformat()}),
                 "DECISIONFLOW_USAGE_DB": str(Path(self.tmp.name) / "usage.sqlite"),
                 "NODE_OPTIONS": "--import="
                 + (ROOT / "tests/private-provider-fixture.mjs").as_uri(),

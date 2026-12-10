@@ -36,7 +36,7 @@ const free={account:{current_plan:'Researcher',plan_usage:12,plan_limit:1000,pay
 function config(t){
   const folder=mkdtempSync(path.join(os.tmpdir(),'df-extract-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
-  return {DECISIONFLOW_FREE_ONLY:'1',TAVILY_API_KEY:'fixture',CLOUDFLARE_ACCOUNT_ID:'1'.repeat(32),
+  return {DECISIONFLOW_AI_ACCOUNT_SNAPSHOT:JSON.stringify({used:0,freePlan:true,exclusive:true,checkedAt:new Date().toISOString()}),DECISIONFLOW_FREE_ONLY:'1',TAVILY_API_KEY:'fixture',CLOUDFLARE_ACCOUNT_ID:'1'.repeat(32),
     CLOUDFLARE_AI_TOKEN:'fixture',DECISIONFLOW_USAGE_DB:path.join(folder,'usage.sqlite')};
 }
 const body=(action='research',opts=options,profile='phone',interests={})=>JSON.stringify({action,requestId:crypto.randomUUID(),options:opts,profile,interests});

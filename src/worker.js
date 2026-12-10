@@ -1,4 +1,5 @@
-import {checkAnalysis} from './analysis.js';
+import {checkAnalysis,model as analysisModel} from './analysis.js';
+import {maxRequestBytes} from '../public/lib/ai-budget.js';
 import { prepareRun } from './cache.js';
 import { reuseExtracts } from './extraction.js';
 import {
@@ -133,36 +134,59 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         }
       }
       const stages=[];
-      let ready=false, held=[];
+      let ready=false, reservation=null;
       const append=entry=>{stages.push(entry);recordStages?.(stages);};
       if(run.retainedSources) append({stage:'Cached evidence checkpoint',status:'reused',tavilyCredits:0,workersAICalls:0});
-      async function releaseAnalysisSlot() {
-        if(held.length) {const slots=held;held=[];await run.post('refund',{charged:slots.flat()});}
+      async function ensureReservation(readiness) {
+        if(!reservation)reservation=await run.post('ai-reserve',{
+          sessionId:requestId,optionIds:options.map(o=>o.id),readiness
+        });
       }
-      async function runAI(model,input,record,slot) {
-        record.workersAICalls=1;
-        record.status='awaiting provider';
-        recordStages?.(stages);
+      async function releaseAnalysisSlot() {
+        // Safe to repeat after a crash or failed response; only held slots
+        // are released. A dispatched request retains its estimate.
+        if(reservation){
+          await run.post('ai-release',{sessionId:requestId});
+          reservation=null;
+        }
+      }
+      async function runAI(model,input,record,key) {
+        const slot=reservation?.slots?.find(s=>s.key===key);
+        if(!slot||model!==analysisModel||!Number.isInteger(input?.max_tokens)||input.max_tokens<1||input.max_tokens>slot.maxTokens||
+          new TextEncoder().encode(JSON.stringify(input)).length>maxRequestBytes)
+          throw Object.assign(Error('AI request exceeds the reserved stage limits.'),{notDispatched:true});
+        await run.post('ai-dispatch',{sessionId:requestId,key});
+        record.workersAICalls=1;record.status='awaiting provider';record.estimatedNeurons=slot.estimate;
+        let result, failure, providerAttempted=false;
         try {
-          const result=await env.AI.run(model,input);
+          recordStages?.(stages);
+          providerAttempted=true;
+          result=await env.AI.run(model,input);
           contacted=true;
-          record.status='provider responded';
-          if(Number.isFinite(result?.usage?.neurons)) record.neurons=result.usage.neurons;
-          return result;
-        } catch(e) {
-          if(!e.notDispatched) contacted=true;
-          if(slot && e.rejectedBeforeSearch) await run.post('refund',{charged:slot});
-          if(e.notDispatched || e.rejectedBeforeSearch) record.workersAICalls=0;
-          record.status=e.rejectedBeforeSearch?'rejected':'charge unconfirmed';
-          throw e;
-        } finally {recordStages?.(stages);}
+        }catch(e){failure=e;if(providerAttempted&&!e.notDispatched)contacted=true;}
+        const reported=failure?failure.providerNeurons:result?.usage?.neurons;
+        const actual=Number.isFinite(reported)&&reported>=0;
+        const rejected=!!failure&&!actual&&(failure.rejectedBeforeSearch||failure.notDispatched||!providerAttempted);
+        const outcome=actual?'actual':rejected?'rejected':'uncertain';
+        // Reconcile before analysis can consume the next slot. If SQLite fails,
+        // the durable dispatched slot remains charged at the full estimate.
+        const settled=await run.post('ai-settle',{sessionId:requestId,key,outcome,...(actual?{neurons:reported}:{})});
+        if(actual)record.neurons=reported;
+        if(rejected)record.workersAICalls=0;
+        record.status=failure?(rejected?'rejected':actual?'provider reported charge':'charge unconfirmed'):'provider responded';
+        recordStages?.(stages);
+        if(settled.overrun)throw new ResearchError('Provider usage exceeded its reserved estimate. Live AI paused.',503);
+        if(failure)throw failure;
+        return result;
       }
       const ai=env.AI && {async run(model,input,detail={}) {
         const record={stage:detail.stage||'AI analysis',optionId:detail.optionId,tavilyCredits:0,workersAICalls:0};
         append(record);
-        const slot=held.shift();
-        if(slot) return runAI(model,input,record,slot);
-        return dispatch('ai',()=>runAI(model,input,record,null));
+        // Cached evidence retry reserves analysis stages only, and only
+        // when a stage is actually missing from its saved checkpoint.
+        await ensureReservation(false);
+        const key=detail.stage==='Fact extraction'?'fact:'+detail.optionId:detail.stage==='Insight selection'?'insights':'';
+        return runAI(model,input,record,key);
       }};
       async function ensureReady() {
         if(!ready) {
@@ -170,18 +194,17 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
           append(stage);
           try {
             if(!ai) throw Error('Workers AI is not connected.');
-            // Reserve all maximum calls before any search: readiness, one per
-            // option, and insight selection. Return unused slots separately.
-            const reservation=await run.post('reserve',{phase:'ai',count:options.length+2});
-            held=Array.from({length:options.length+1},()=>reservation.charged);
-            await checkAnalysis({run:(model,input)=>runAI(model,input,stage,reservation.charged)});
+            // Reserve the full conservative Neuron/call budget atomically,
+            // before the first Tavily search or Extract request.
+            await ensureReservation(true);
+            await checkAnalysis({run:(model,input)=>runAI(model,input,stage,'readiness')});
             ready=true;stage.status='ready';recordStages?.(stages);
           }
           catch(e) {
             stage.status='failed';
-            stage.reason=e.providerStatus?'Provider HTTP '+e.providerStatus:/^AI (returned|response lacked)|^Workers AI is/.test(e.message)?e.message:'Service or AI allowance unavailable';
+            stage.reason=e.allowance?e.message:e.providerStatus?'Provider HTTP '+e.providerStatus:/^AI (returned|response lacked)|^Workers AI is/.test(e.message)?e.message:'Service or AI allowance unavailable';
             recordStages?.(stages);
-            throw Object.assign(new ResearchError('AI readiness check failed. No search was sent. '+(e.status?'Service status '+e.status+'.':/^AI |^Workers AI is/.test(e.message)?e.message:'Service unavailable.'),503),{preflight:true});
+            throw Object.assign(new ResearchError('AI readiness check failed. No search or extraction was sent. '+(e.allowance?e.message:e.status?'Service status '+e.status+'.':/^AI |^Workers AI is/.test(e.message)?e.message:'Service unavailable.'),503),{preflight:true});
           }
         }
       }
@@ -283,8 +306,10 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
                 'The comparison could not finish. Try again later.'
             });
           } finally {
-            try { recordStages?.(stages); } finally {
-              try { await run.finish(contacted); } finally { controller.close(); }
+            try { await releaseAnalysisSlot(); } finally {
+              try { recordStages?.(stages); } finally {
+                try { await run.finish(contacted); } finally { controller.close(); }
+              }
             }
           }
         }

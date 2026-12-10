@@ -40,6 +40,7 @@ const usage = {
   }
 };
 const config = {
+  DECISIONFLOW_AI_ACCOUNT_SNAPSHOT:JSON.stringify({used:0,freePlan:true,exclusive:true,checkedAt:new Date().toISOString()}),
   DECISIONFLOW_FREE_ONLY: '1',
   TAVILY_API_KEY: 'mock-tavily',
   CLOUDFLARE_ACCOUNT_ID: '1'.repeat(32),
@@ -271,7 +272,7 @@ test('a partial report spends only the successful searches and returns a rejecte
   assert.equal(report.sources.length, 1);
   assert.match(report.warnings.join(' '), /partial/);
   assert.equal(report.allowance.day.remaining, 119);
-  assert.equal(report.allowance.ai.remaining, 15);
+  assert.equal(report.allowance.ai.remaining, privateCaps.ai-1);
 });
 
 test('checking balance or sending unsigned input contacts neither provider; replay is blocked', async t => {

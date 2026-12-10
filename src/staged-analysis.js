@@ -162,7 +162,7 @@ export function validatedFacts(raw,option,passages,sources) {
   return factDiagnostics(raw,option,passages,sources).filter(x=>x.accepted).map(x=>x.fact);
 }
 function reason(e) {
-  return /^AI (returned|response lacked|request exceeds)/.test(e.message)?e.message:e.providerStatus?'Workers AI HTTP '+e.providerStatus:
+  return e.allowance?e.message:/^AI (returned|response lacked|request exceeds)/.test(e.message)?e.message:e.providerStatus?'Workers AI HTTP '+e.providerStatus:
     e.status?'AI service error '+e.status:'AI request or processing failed.';
 }
 async function stage({kind,optionId,request,ai,cache,identity,emit,valid=()=>true,reusable=()=>true}) {

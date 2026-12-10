@@ -1,17 +1,20 @@
 import { cacheOperation } from '../src/cache.js';
+import { aiOperation } from '../src/ai-allowance.js';
+import { dailyNeuronCap } from '../public/lib/ai-budget.js';
 // The private preview and older launchers share the same durable counters.
 import { DatabaseSync } from 'node:sqlite';
 
-export const privateCaps = Object.freeze({ month: 800, day: 120, window: 6, ai: 16 });
+export const privateCaps = Object.freeze({ month: 800, day: 120, window: 6, ai: 64, neurons: dailyNeuronCap });
 const labels = {
   month: 'Private monthly Tavily credits', day: 'Private daily Tavily credits',
-  window: 'Comparison starts per 10 minutes', ai: 'Private daily AI calls'
+  window: 'Comparison starts per 10 minutes'
 };
 
 export class PrivateUsage {
-  constructor(file, clock = Date.now) {
+  constructor(file, clock = Date.now, {snapshot,legacyAudit}={}) {
     this.file = file;
     this.clock = clock;
+    this.aiSettings={callCap:privateCaps.ai,neuronCap:privateCaps.neurons,snapshot,legacyAudit};
   }
 
   recordReceipt(id,data) {
@@ -36,8 +39,22 @@ export class PrivateUsage {
     } finally { db.close(); }
   }
 
+  ai(op,msg={}) {
+    const db=new DatabaseSync(this.file);
+    try{
+      db.exec('PRAGMA busy_timeout=4000');
+      db.exec('BEGIN IMMEDIATE');
+      db.exec('CREATE TABLE IF NOT EXISTS usage (bucket TEXT PRIMARY KEY, n INTEGER NOT NULL, until_ms INTEGER NOT NULL)');
+      const sql=(query,...args)=>query.startsWith('SELECT')?db.prepare(query).all(...args):db.prepare(query).run(...args);
+      const result=aiOperation(sql,this.clock(),this.aiSettings,op,msg);
+      db.exec('COMMIT');
+      return result;
+    }finally{db.close();}
+  }
+
   // Check headroom and debit in a single write transaction across all preview processes.
   change(required = {}, debit = {}) {
+    if(required.ai||debit.ai||required.aiNeurons||debit.aiNeurons)throw Error('Use the stage-specific AI allowance ledger.');
     const now = this.clock();
     const date = new Date(now);
     const day = date.toISOString().slice(0, 10);
@@ -46,14 +63,14 @@ export class PrivateUsage {
     const window = Math.floor(now / 600000);
     const periods = {
       month: ['m' + day.slice(0, 7), monthEnd], day: ['d' + day, dayEnd],
-      window: ['w' + window, (window + 1) * 600000], ai: ['ai' + day, dayEnd]
+      window: ['w' + window, (window + 1) * 600000]
     };
     const db = new DatabaseSync(this.file);
     try {
       db.exec('PRAGMA busy_timeout=4000');
       db.exec('BEGIN IMMEDIATE');
       db.exec('CREATE TABLE IF NOT EXISTS usage (bucket TEXT PRIMARY KEY, n INTEGER NOT NULL, until_ms INTEGER NOT NULL)');
-      db.prepare('DELETE FROM usage WHERE until_ms <= ?').run(now);
+      db.prepare("DELETE FROM usage WHERE until_ms <= ? AND bucket NOT LIKE 'ai%'").run(now);
       const read = db.prepare('SELECT n FROM usage WHERE bucket=?');
       const add = db.prepare('INSERT INTO usage VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET n=n+excluded.n');
       const allowance = {}, blocked = [], charged = [];
@@ -72,6 +89,8 @@ export class PrivateUsage {
           charged.push(key);
         }
       }
+      const sql=(query,...args)=>query.startsWith('SELECT')?db.prepare(query).all(...args):db.prepare(query).run(...args);
+      Object.assign(allowance,aiOperation(sql,now,this.aiSettings,'status').allowance);
       db.exec('COMMIT');
       return { allowance, blocked, charged };
     } finally {
@@ -86,7 +105,7 @@ export class PrivateUsage {
       db.exec('PRAGMA busy_timeout=4000');
       db.exec('BEGIN IMMEDIATE');
       const undo = db.prepare('UPDATE usage SET n=n-1 WHERE bucket=? AND n>0');
-      for (const key of charged) undo.run(key);
+      for (const key of charged) if(/^[mdw][0-9-]+$/.test(key))undo.run(key);
       db.exec('COMMIT');
     } finally {
       db.close();

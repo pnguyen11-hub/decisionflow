@@ -17,7 +17,7 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT / "public"
 sys.path.insert(0, str(PROJECT / "scripts"))
-from private_setup import load_config, node_runtime
+from private_setup import load_config, node_runtime, confirm_ai_allowance
 
 
 class Preview(SimpleHTTPRequestHandler):
@@ -235,6 +235,16 @@ def main():
         recovered = json.dumps(report).encode()
     node = None if recovered else node_runtime()
     config = None if recovered else load_config(args.setup)
+    if config:
+        snapshot = confirm_ai_allowance()
+        config = {**config, **snapshot}
+        audit = PROJECT.parent / "recovered-research/ai-allowance/legacy-ai-audit.json"
+        if audit.is_file():
+            config["DECISIONFLOW_AI_LEGACY_AUDIT"] = str(audit)
+        if not snapshot:
+            print("No current account confirmation: cached reports remain available; live AI is blocked.")
+        else:
+            print("Account reading is valid for 15 minutes. Reopen the launcher to refresh it.")
     handler = partial(Preview, directory=ROOT)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)

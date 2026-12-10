@@ -166,3 +166,25 @@ def load_config(reset=False):
                 "Keychain is unavailable. This connection will last for this session."
             )
     return config
+
+
+def confirm_ai_allowance(minimum_neurons=0):
+    """A fresh dashboard reading, not a provider API call or stored credential."""
+    from datetime import datetime, timezone
+    if not sys.stdin.isatty():
+        return {}
+    print("\nWorkers AI allowance: use the WHOLE account's current UTC-day dashboard balance, including usage outside DecisionFlow.")
+    print("Confirm Workers Free is active and pause other AI workloads while this private session runs.")
+    print("DecisionFlow leaves at least 2,000 free Neurons unused and conservatively combines this reading with its local ledger.")
+    if input("Confirmed Workers Free and no other concurrent AI workloads? [y/N] ").strip().lower() not in ("y", "yes"):
+        return {}
+    try:
+        used = float(input("Current account-wide Neurons USED today (0–10000): "))
+    except ValueError:
+        return {}
+    if not 0 <= used <= 10000 or 8000 - used < minimum_neurons:
+        print("Insufficient confirmed headroom. Live AI will remain disabled.")
+        return {}
+    snapshot = {"used": used, "checkedAt": datetime.now(timezone.utc).isoformat(),
+                "freePlan": True, "exclusive": True}
+    return {"DECISIONFLOW_AI_ACCOUNT_SNAPSHOT": json.dumps(snapshot, separators=(",", ":"))}
