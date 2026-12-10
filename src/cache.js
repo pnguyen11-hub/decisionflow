@@ -66,9 +66,11 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     });
   const release = () => cache({ op: 'release', key, id });
   try {
+    const checkpointKey=await digest(['evidence-checkpoint-v1',profile,options]);
+    const checkpoint=cacheOnly?(await cache({op:'get',key:checkpointKey})).value:null;
     const entries = new Map();
     const jobs=[];
-    for (const job of cacheCandidates(options,profile)) {
+    for (const job of checkpoint?[]:cacheCandidates(options,profile)) {
       const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       let hit=(await cache({op:'get',key:k})).value;
       if(!hit && job.query!==job.query.toLowerCase())
@@ -83,7 +85,7 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       jobs.push(job);
       entries.set(job.query,{k,hit:null});
     }
-    if(cacheOnly && !jobs.length) throw Object.assign(Error('No saved public evidence for these options.'),{status:404});
+    if(cacheOnly && !jobs.length && !checkpoint?.sources?.length) throw Object.assign(Error('No saved public evidence for these options.'),{status:404});
     let count = 0;
     const known = [];
     for (const job of jobs) {
@@ -101,7 +103,8 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       }
     }
     return {
-      jobs, finish,
+      jobs, finish, retainedSources:checkpoint?.sources,
+      saveEvidence:sources=>cache({op:"put",key:checkpointKey,value:{sources}}),
       cache,
       post,
       async retrieve(job, fetchResults) {

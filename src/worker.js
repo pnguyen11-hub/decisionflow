@@ -1,7 +1,7 @@
 import {checkAnalysis} from './analysis.js';
 import { prepareRun } from './cache.js';
 import {
-  resolveProfile,
+  resolveProfile, criteriaFor,
   validateOptions
 } from '../public/lib/domain.js';
 import {
@@ -97,10 +97,12 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         cacheOnly=offline || body?.action==='retry-analysis';
         if ((!cacheOnly && body?.action !== 'research') || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
           throw new ResearchError('Use the final Research button to authorize this request.', 400);
-        interests=body.interests;
+        interests=Object.fromEntries(['price','review','owner'].filter(k=>body.interests?.[k]===true).map(k=>[k,true]));
         requestId = body.requestId;
         options = validateOptions(body?.options);
         profile = resolveProfile(options.map(o => o.name), body?.profile);
+        const allowed=criteriaFor(profile,options.map(o=>o.name));
+        interests.priorityKeys=allowed.filter(k=>Array.isArray(body.interests?.priorityKeys)&&body.interests.priorityKeys.includes(k));
       } catch (e) {
         return json({
           error: e instanceof Error ? e.message : 'Check your options.'
@@ -129,30 +131,49 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         }
       }
       const stages=[];
-      let ready=false, held=null;
+      let ready=false, held=[];
+      const append=entry=>{stages.push(entry);recordStages?.(stages);};
+      if(run.retainedSources) append({stage:'Cached evidence checkpoint',status:'reused',tavilyCredits:0,workersAICalls:0});
       async function releaseAnalysisSlot() {
-        if(held) { const reserved=held; held=null; await run.post('refund',{charged:reserved}); }
+        if(held.length) {const slots=held;held=[];await run.post('refund',{charged:slots.flat()});}
       }
-      const ai=env.AI && {async run(model,input) {
-        if(!held) return dispatch('ai',()=>env.AI.run(model,input));
-        const slot=held; held=null;
-        try {return await env.AI.run(model,input);}
-        catch(e) {if(e.rejectedBeforeSearch) await run.post('refund',{charged:slot}); throw e;}
+      async function runAI(model,input,record,slot) {
+        record.workersAICalls=1;
+        record.status='awaiting provider';
+        recordStages?.(stages);
+        try {
+          const result=await env.AI.run(model,input);
+          contacted=true;
+          record.status='provider responded';
+          if(Number.isFinite(result?.usage?.neurons)) record.neurons=result.usage.neurons;
+          return result;
+        } catch(e) {
+          if(!e.notDispatched) contacted=true;
+          if(slot && e.rejectedBeforeSearch) await run.post('refund',{charged:slot});
+          if(e.notDispatched || e.rejectedBeforeSearch) record.workersAICalls=0;
+          record.status=e.rejectedBeforeSearch?'rejected':'charge unconfirmed';
+          throw e;
+        } finally {recordStages?.(stages);}
+      }
+      const ai=env.AI && {async run(model,input,detail={}) {
+        const record={stage:detail.stage||'AI analysis',optionId:detail.optionId,tavilyCredits:0,workersAICalls:0};
+        append(record);
+        const slot=held.shift();
+        if(slot) return runAI(model,input,record,slot);
+        return dispatch('ai',()=>runAI(model,input,record,null));
       }};
       async function fetchEvidence(job) {
         if(cacheOnly) throw new ResearchError('Cached replay cannot search.',400);
         if(!ready) {
-          const stage={stage:'AI readiness',tavilyCredits:0};
-          stages.push(stage);
-          recordStages?.(stages);
+          const stage={stage:'AI readiness',tavilyCredits:0,workersAICalls:0};
+          append(stage);
           try {
             if(!ai) throw Error('Workers AI is not connected.');
-            const pair=await run.post('reserve',{phase:'ai',count:2});
-            held=pair.charged;
-            await checkAnalysis({async run(model,input) {
-              try {const result=await env.AI.run(model,input);contacted=true;return result;}
-              catch(e) {if(e.rejectedBeforeSearch) await run.post('refund',{charged:pair.charged}); throw e;}
-            }});
+            // Reserve all maximum calls before any search: readiness, one per
+            // option, and insight selection. Return unused slots separately.
+            const reservation=await run.post('reserve',{phase:'ai',count:options.length+2});
+            held=Array.from({length:options.length+1},()=>reservation.charged);
+            await checkAnalysis({run:(model,input)=>runAI(model,input,stage,reservation.charged)});
             ready=true;stage.status='ready';recordStages?.(stages);
           }
           catch(e) {
@@ -188,7 +209,12 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
           try {
             const report = await research({
               options,
-              profile,
+              profile, interests, retainedSources:run.retainedSources, saveEvidence:run.saveEvidence,
+              recordCachedStage:entry=>{
+                const find=stages.find(s=>s.stage===entry.stage&&s.optionId===entry.optionId);
+                if(find) {Object.assign(find,entry);recordStages?.(stages);}
+                else append({...entry,tavilyCredits:0,workersAICalls:0});
+              },
               plan:run.jobs, ai:offline?null:ai,
               cache: run.cache,
               search: async job => { const result=await run.retrieve(job,fetchEvidence); if(job.stage==='cached evidence') stages.push({stage:job.stage,optionId:job.option.id,tavilyCredits:0}); return result; },
@@ -199,6 +225,8 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
             });
             stages.push({stage:'analysis',status:report.analysisStatus?.state || 'offline extraction',tavilyCredits:0});
             report.stages=stages;
+            report.workersAICalls=stages.reduce((n,s)=>n+(s.workersAICalls||0),0);
+            report.workersAINeurons=stages.filter(s=>s.workersAICalls).every(s=>Number.isFinite(s.neurons))?stages.reduce((n,s)=>n+(s.neurons||0),0):null;
             await releaseAnalysisSlot();
             if (getAllowance) report.allowance = await getAllowance();
             reportReady?.(report);

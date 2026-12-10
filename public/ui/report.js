@@ -1,3 +1,4 @@
+import { insightCandidates, selectInsights, meaningfulDifference } from '../lib/insights.js';
 import { practicalValue } from '../lib/preferences.js';
 import { allowanceView } from './allowance.js';
 import {
@@ -58,7 +59,7 @@ function tradeoffs(r, s) {
         others = r.options.filter(x => x !== o).map(x => r.rows[k][x.id].value);
       const better = others.every(n => (v - n) * metrics[k].direction > 0),
         worse = others.every(n => (v - n) * metrics[k].direction < 0);
-      if (!better && !worse) return [];
+      if ((!better && !worse) || !meaningfulDifference(k,[v,...others])) return [];
       return [
         html`<li><b>${better?'Strength':'Trade-off'}</b> · ${metrics[k].label} is ${format(k,v)}, ${v<Math.min(...others)?'lower':'higher'} than the other option${others.length>1?'s':''}. ${r.options.map(x=>refs(r.rows[k][x.id]))}</li>`
       ];
@@ -86,14 +87,20 @@ function researchFindings(r) {
     ${tests.map(group=>html`<p><b>${group[0].test}</b> · ${group.map(m=>html`<span>${r.options.find(o=>o.id===m.optionId)?.name}: ${m.value} ${m.unit} ${sourceButton(m.sourceId)} </span>`)}</p>`)}
     <ul class="findings">${selected.map(f=>html`<li><b>${r.options.find(o=>o.id===f.optionId)?.name}</b> · ${f.kind}. ${f.quote} ${sourceButton(f.sourceId)}</li>`)}</ul></section>`;
 }
+function practicalInsights(r,s) {
+  if (!r.insightStatus || r.highStakes) return '';
+  const selected=selectInsights(insightCandidates(r,{...r.insightInterests,priorityKeys:Object.keys(s.weights).filter(k=>s.weights[k]>3)}),r.insightSelection,s.weights);
+  if(!selected.length) return '';
+  return html`<section><h2 class="subhead">Practical insights</h2><p class="fine">${['completed','cached'].includes(r.insightStatus.state)?'AI-selected · checked evidence':'Generated from checked evidence'}</p><div class="cards">${selected.map(c=>html`<article class="panel"><p>${c.text} ${c.sourceIds.map(sourceButton)}</p><small>${c.limitation}</small></article>`)}</div></section>`;
+}
 function stageUsage(report) {
   if (report.replay && report.tavilyCredits === 0 && report.workersAICalls === 0)
-    return html`<p class="fine">Rebuilt from cached evidence · 0 Tavily credits · 0 Workers AI calls, including readiness.</p>`;
+    return html`<p class="fine">${report.recordedReplay?'Rebuilt with saved evidence and recorded AI responses':'Rebuilt from cached evidence'} · 0 Tavily credits · 0 live Workers AI calls, including readiness.</p>`;
   if (!report.stages?.length) return '';
-  return html`<details class="preferences"><summary>Credits used by stage</summary><ul>${report.stages.map(x=>html`<li>${x.optionId?report.options.find(o=>o.id===x.optionId)?.name+' · ':''}${x.stage} · ${x.tavilyCredits??'unknown'} Tavily credits ${x.status?'('+x.status+')':''}</li>`)}</ul></details>`;
+  return html`<details class="preferences"><summary>Credits used by stage</summary><ul>${report.stages.map(x=>html`<li>${x.optionId?report.options.find(o=>o.id===x.optionId)?.name+' · ':''}${x.stage} · ${x.tavilyCredits??'unknown'} Tavily credits${x.workersAICalls!==undefined?' · '+x.workersAICalls+' Workers AI calls':''}${Number.isFinite(x.neurons)?' · '+number(x.neurons)+' Neurons':''} ${x.status?'('+x.status+')':''}</li>`)}</ul></details>`;
 }
 function overview(r, s) {
-  return html`<section class="overviewgrid">${ranking(r,s)}<aside class="panel record"><p class="eyebrow">Research record</p><div><strong>${r.sources.length}</strong><span>Sources retained</span></div><div><strong>${r.options.length}</strong><span>Options compared</span></div><div><b>${prettyDate(r.date)}</b><span>Report date</span></div></aside></section>${stageUsage(r)}${r.allowance?html`<details class="preferences"><summary>Private testing allowance at the time of research</summary>${allowanceView(r.allowance)}</details>`:''}${r.context?html`<div class="noteline"><b>Your goals and preferences</b><p>${r.context}</p></div>`:''}${valueNote(r,s)}${researchFindings(r)}<h2 class="subhead">Strengths and trade-offs</h2><div class="cards">${tradeoffs(r,s)}</div><h2 class="subhead">Limits of this comparison</h2><ul class="notes">${r.warnings.map(w=>html`<li>${w}</li>`)}<li>Unknown and conflicting values are excluded from the fit estimate. Review the suggested weights in Your priorities.</li></ul>`;
+  return html`<section class="overviewgrid">${ranking(r,s)}<aside class="panel record"><p class="eyebrow">Research record</p><div><strong>${r.sources.length}</strong><span>Sources retained</span></div><div><strong>${r.options.length}</strong><span>Options compared</span></div><div><b>${prettyDate(r.date)}</b><span>Report date</span></div></aside></section>${stageUsage(r)}${r.allowance?html`<details class="preferences"><summary>Private testing allowance at the time of research</summary>${allowanceView(r.allowance)}</details>`:''}${r.context?html`<div class="noteline"><b>Your goals and preferences</b><p>${r.context}</p></div>`:''}${valueNote(r,s)}${practicalInsights(r,s)}${researchFindings(r)}<h2 class="subhead">Strengths and trade-offs</h2><div class="cards">${tradeoffs(r,s)}</div><h2 class="subhead">Limits of this comparison</h2><ul class="notes">${r.warnings.map(w=>html`<li>${w}</li>`)}<li>Unknown and conflicting values are excluded from the fit estimate. Review the suggested weights in Your priorities.</li></ul>`;
 }
 
 function comparison(r) {

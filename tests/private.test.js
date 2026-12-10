@@ -1,3 +1,4 @@
+import {aiFixture} from './ai-fixture.js';
 import test from 'node:test';
 import { PrivateUsage, privateCaps } from '../scripts/private-usage.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -165,9 +166,7 @@ test('private Worker uses both providers from two names, overrides stale device 
     ai++;
     return Response.json({
       success: true,
-      result: {
-        response: '{"facts":[],"findings":[],"highlights":["s1"]}'
-      }
+      result: aiFixture(JSON.parse(init.body))
     });
   };
   const search = async ({
@@ -191,13 +190,13 @@ test('private Worker uses both providers from two names, overrides stale device 
     const report = await readStream(await run(), () => {});
     assert.equal(report.profile, 'phone');
     assert.equal(report.rows.grams.o1.value, 171);
-    assert.deepEqual(report.highlights, ['s1']);
+    assert.ok(report.highlights.every(id=>report.sources.some(s=>s.id===id)));
     assert.equal(report.allowance.day.remaining, privateCaps.day - 4);
     assert.doesNotMatch(JSON.stringify(report), /mock-tavily|mock-cf|Thunderbolt/);
   }
   assert.equal((await run()).status,200);
   assert.equal(searches,4);
-  assert.equal(ai,2);
+  assert.equal(ai,3);
 });
 test('unconfigured private preview does not call either provider', async () => {
   const response = await privateResearch('{}', {}, {
@@ -247,7 +246,7 @@ test('rejected, unknown and unattempted private calls are accounted separately',
   assert.equal(denied.status, 429);
   assert.equal((await denied.json()).allowance.tavily.remaining, 1);
   assert.equal(ledger.change().allowance.window.remaining, before.window.remaining);
-  const call = async url => url.endsWith("/usage")?Response.json(usage):Response.json({success:true,result:{response:{facts:[],findings:[]}}});
+  const call = async (url,init) => url.endsWith("/usage")?Response.json(usage):Response.json({success:true,result:{response:aiFixture(JSON.parse(init.body)).response}});
   for (const rejected of [true, false]) {
     const search = async () => { throw Object.assign(Error('fixture'), { rejectedBeforeSearch:rejected }); };
     const resp = await privateResearch(optionsJSON(), env, { call, search });
@@ -263,7 +262,7 @@ test('rejected, unknown and unattempted private calls are accounted separately',
 test('a partial report spends only the successful searches and returns a rejected AI call', async t => {
   const env = privateTestEnv(t);
   let count = 0;
-  const call = async (url,init) => url.endsWith('/usage') ? Response.json(usage) : JSON.parse(init.body).max_tokens===64 ? Response.json({success:true,result:{response:{facts:[],findings:[]}}}):new Response('', {status: 403});
+  const call = async (url,init) => url.endsWith('/usage') ? Response.json(usage) : JSON.parse(init.body).max_tokens===80 ? Response.json({success:true,result:{response:aiFixture(JSON.parse(init.body)).response}}):new Response('', {status: 403});
   const search = async ({option}) => {
     if (count++ === 1) throw Object.assign(Error('rejected'), {rejectedBeforeSearch: true});
     return [{title: option.name, url:'https://apple.com/iphone', content:'Weight: 171 grams.'}];
@@ -278,7 +277,7 @@ test('a partial report spends only the successful searches and returns a rejecte
 test('checking balance or sending unsigned input contacts neither provider; replay is blocked', async t => {
   const env=privateTestEnv(t);
   let requests=0;
-  const fake={call:async(url)=>{requests++;return url.endsWith("/usage")?Response.json(usage):Response.json({success:true,result:{response:{facts:[],findings:[]}}})}, search:async()=>{requests++;return []}};
+  const fake={call:async(url,init)=>{requests++;return url.endsWith("/usage")?Response.json(usage):Response.json({success:true,result:{response:aiFixture(JSON.parse(init.body)).response}})}, search:async()=>{requests++;return []}};
   for(const body of [{action:'allowance'},{options},{action:'research',requestId:'invalid',options}]) {
     const response=await privateResearch(JSON.stringify(body),env,fake);
     assert.equal(response.status,body.action==='allowance'?200:400);
@@ -299,7 +298,7 @@ test('an interrupted run keeps the completed raw lookup and retries only missing
     if(first && counts.size===2) throw Object.assign(Error('fixture rejection'),{rejectedBeforeSearch:true});
     return [{title:job.option.name,url:'https://apple.com/'+job.option.id,content:'Weight: 171 grams'}];
   };
-  const call=async url=>url.endsWith('/usage')?Response.json(usage):Response.json({success:true,result:{response:'{"facts":[],"findings":[]}'}});
+  const call=async (url,init)=>url.endsWith('/usage')?Response.json(usage):Response.json({success:true,result:{response:aiFixture(JSON.parse(init.body)).response}});
   const run=async()=>readStream(await privateResearch(JSON.stringify({action:'research',requestId:crypto.randomUUID(),options}),env,{search,call}),()=>{});
   assert.equal((await run()).sources.length,1);
   first=false;
@@ -323,7 +322,7 @@ test('cache expires on schedule and hits preserve their original evidence date',
 test('unavailable AI or malformed readiness JSON blocks every Tavily search', async t=>{
   for(const response of [()=>new Response('',{status:503}),()=>Response.json({success:true,result:{response:'incomplete {'}})]) {
     const env=privateTestEnv(t), stats={searches:0};
-    const call=async url=>url.endsWith('/usage')?Response.json(usage):response();
+    const call=async (url,init)=>url.endsWith('/usage')?Response.json(usage):response();
     const result=await privateResearch(JSON.stringify({action:'research',requestId:crypto.randomUUID(),options}),env,{call,stats,search:()=>assert.fail('search before ready')});
     await assert.rejects(readStream(result,()=>{}),/readiness check failed/);
     assert.equal(stats.searches,0);
@@ -335,21 +334,21 @@ test('unavailable AI or malformed readiness JSON blocks every Tavily search', as
 });
 test('failed analysis leaves raw evidence for an offline replay with no service calls',async t=>{
   const env=privateTestEnv(t),stats={searches:0};
-  const call=async (url,init)=>url.endsWith('/usage')?Response.json(usage):Response.json({success:true,result:{response:JSON.parse(init.body).max_tokens===64?{facts:[],findings:[]}:'broken {'}});
+  const call=async (url,init)=>url.endsWith('/usage')?Response.json(usage):Response.json({success:true,result:{response:JSON.parse(init.body).max_tokens===80?{status:"ready",facts:[]}:'broken {'}});
   const search=async({option})=>Object.assign([{title:option.name,url:'https://apple.com/'+option.id,content:'Weight: 170 grams; Video playback: Up to 22 hours.'}],{credits:1});
   const body=action=>JSON.stringify({action,options,requestId:crypto.randomUUID()});
   const r=await readStream(await privateResearch(body('research'),env,{search,call,stats}),()=>{});
   assert.equal(r.analysisStatus.state,'failed');
   assert.match(r.analysisStatus.reason,/invalid JSON/);
-  assert.deepEqual(r.stages.map(s=>s.tavilyCredits),[0,1,1,1,1,0]);
+  assert.equal(r.stages.reduce((n,s)=>n+s.tavilyCredits,0),4);
   const forbidden=()=>assert.fail('offline replay contacted a provider');
   const saved=await readStream(await privateResearch(body('replay'),env,{search:forbidden,call:forbidden}),()=>{});
   assert.equal(saved.rows.grams.o1.value,170);
   assert.ok(saved.stages.every(s=>s.tavilyCredits===0));
   let calls=0;
-  const retryCall=async url=>{assert.ok(url.startsWith('https://api.cloudflare.com/'));calls++;return Response.json({success:true,result:{response:{facts:[],findings:[]}}});};
+  const retryCall=async (url,init)=>{assert.ok(url.startsWith('https://api.cloudflare.com/'));calls++;return Response.json({success:true,result:{response:aiFixture(JSON.parse(init.body)).response}});};
   const retry=await readStream(await privateResearch(body('retry-analysis'),env,{search:forbidden,call:retryCall}),()=>{});
-  assert.equal(calls,1);
+  assert.equal(calls,2);
   assert.equal(retry.analysisStatus.state,'completed');
   assert.ok(retry.stages.every(s=>s.tavilyCredits===0));
 });

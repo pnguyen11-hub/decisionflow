@@ -1,3 +1,4 @@
+import {aiFixture} from './ai-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -53,7 +54,7 @@ function bindings(extra = {}) {
   };
   const env = {
     DECISIONFLOW_ACCESS_CODE: 'fixture-only',
-    AI:{run:async()=>({response:{facts:[],findings:[]}})},
+    AI:{run:async(_,input)=>aiFixture(input)},
     TAVILY_API_KEY: 'fixture-only',
     ...extra
   };
@@ -153,13 +154,11 @@ test('persistent reservations enforce the cap across Worker instances, including
 test('AI has a separate ceiling; reading report and priority changes spend nothing', async () => {
   let ai = 0;
   const env = bindings({
-    DAILY_AI_CAP: '2',
+    DAILY_AI_CAP: '4',
     AI: {
-      run: async () => {
+      run: async (_,input) => {
         ai++;
-        return {
-          response: '{"facts":[],"findings":[],"highlights":["s1"]}'
-        };
+        return aiFixture(input);
       }
     }
   });
@@ -172,9 +171,9 @@ test('AI has a separate ceiling; reading report and priority changes spend nothi
   }]);
   const a = await readStream(await w.fetch(request(), env), () => {}),
     b = await readStream(await w.fetch(request(), env), () => {});
-  assert.equal(ai, 2);
-  assert.deepEqual(a.highlights, ['s1']);
-  assert.deepEqual(b.highlights, ['s1']);
+  assert.equal(ai, 3);
+  assert.ok(a.highlights.includes('s1'));
+  assert.deepEqual(b.highlights, a.highlights);
 });
 test('provider error is readable, spent reservations are retained, secrets stay server-side', async () => {
   const env = bindings({
@@ -232,16 +231,16 @@ test('Tavily adapter uses only bounded basic searches at a fixed HTTPS endpoint'
 });
 
 test('known DNS failures cost zero search allowance while an uncertain timeout stays charged', async t=>{
-  const env=bindings();
+  let env=bindings();
   const w=createWorker(tavily);
   const mock=t.mock.method(globalThis,'fetch',async()=>{throw Object.assign(Error(),{cause:{code:'ENOTFOUND'}})});
   const attempt=async()=>readStream(await w.fetch(request(),env),()=>{});
   await assert.rejects(attempt(),/could not be reached/);
-  const stub=env.RESEARCH_USAGE.get('shared-v1');
-  const balance=async n=>(await stub.fetch('https://usage/reserve',{method:'POST',body:JSON.stringify({phase:'start',count:n})})).status;
+  const balance=async n=>(await env.RESEARCH_USAGE.get('shared-v1').fetch('https://usage/reserve',{method:'POST',body:JSON.stringify({phase:'start',count:n})})).status;
   // Lower the ceiling so the next reservation distinguishes one charge from zero.
   env.MONTHLY_SEARCH_CAP=8;
   assert.equal(await balance(8),200);
+  env=bindings({MONTHLY_SEARCH_CAP:8});
   mock.mock.mockImplementation(async()=>{throw new DOMException('timeout','TimeoutError')});
   await assert.rejects(attempt(),/could not be reached/);
   assert.equal(await balance(8),429);

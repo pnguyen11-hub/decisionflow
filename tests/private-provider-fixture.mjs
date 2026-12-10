@@ -1,3 +1,4 @@
+import {aiFixture} from './ai-fixture.js';
 // Loaded only by the private HTTP test. All unexpected destinations fail.
 globalThis.fetch = async (url, init) => {
   if (url === 'https://api.tavily.com/usage') return Response.json({
@@ -25,9 +26,7 @@ globalThis.fetch = async (url, init) => {
   if (url.startsWith('https://api.cloudflare.com/client/v4/accounts/' + '1'.repeat(32) + '/ai/run/@cf/'))
     return Response.json({
       success: true,
-      result: {
-        response: '{"facts":[],"findings":[],"highlights":["s1","s2"]}'
-      }
+      result: aiFixture(JSON.parse(init.body))
     });
   throw Error('Unexpected test request');
 };

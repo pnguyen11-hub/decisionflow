@@ -1,3 +1,5 @@
+import {aiBudget} from '../lib/ai-budget.js';
+import { initialWeights } from "../lib/preferences.js";
 import { researchInterests, searchPlan } from '../lib/research-plan.js';
 import { allowanceView } from './allowance.js';
 import {
@@ -29,7 +31,7 @@ import {
   attachDetails
 } from '../lib/local-report.js';
 import {
-  defaultSettings
+  defaultSettings, priceKey
 } from '../lib/scoring.js';
 const allowanceBox = html`<details class="preferences"><summary>Private testing allowance</summary><button class="quiet" type="button" data-check-allowance>Check remaining allowance</button><div data-allowance role="status"></div></details>`;
 const empty = () => ({
@@ -216,7 +218,8 @@ export function comparison(onReport, old) {
     }
     function estimate() {
       const n = searchPlan(options, els.profile.value, researchInterests([els.context.value,els.requirements.value].join(' '),els.budget.value)).length;
-      form.querySelector('#estimate').textContent = privateState === 'recovered' ? 'Maximum usage is 0 Tavily credits and 0 Workers AI calls, including readiness.' : els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and 2 Workers AI calls at most (1 readiness check + 1 analysis). Cached evidence can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and 1 Workers AI call.' : 'Maximum cost: 0 credits and 0 AI calls.';
+      const budget=aiBudget(options.length,els.method.value==='live');
+      form.querySelector('#estimate').textContent = privateState === 'recovered' ? 'Maximum usage is 0 Tavily credits and 0 Workers AI calls, including readiness.' : els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily basic search credits and '+budget.calls+' Workers AI calls at most (readiness, per-option extraction, insights). Estimated conservative ceiling: '+budget.neurons+' Neurons. Cached stages can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and '+budget.calls+' Workers AI calls (estimated ceiling '+budget.neurons+' Neurons). Completed stages are reused.' : 'Maximum cost: 0 credits and 0 AI calls.';
     }
     els.profile.onchange = () => { criteria(); estimate(); };
     criteria();
@@ -269,7 +272,10 @@ export function comparison(onReport, old) {
             },
             body: JSON.stringify({
               action: researchAction, requestId: crypto.randomUUID(), options,
-              interests:researchInterests([draft.context,draft.requirements].join(' '),draft.budget), profile: draft.profile
+              interests:{
+                ...researchInterests([draft.context,draft.requirements].join(' '),draft.budget),
+                priorityKeys:Object.entries(initialWeights({context:draft.context,rows:Object.fromEntries(criteriaFor(draft.profile,options.map(o=>o.name)).map(k=>[k,{}]))},priceKey(draft.profile))).filter(([,w])=>w>3).map(([k])=>k)
+              }, profile: draft.profile
             })
           });
           const raw = await readStream(resp, ev => {

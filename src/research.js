@@ -18,11 +18,11 @@ export async function research({
   options,
   profile = profileFor(options.map(o => o.name)),
   search,
-  ai, cache, plan = searchPlan(options, profile),
+  ai, cache, interests={}, retainedSources, saveEvidence, recordCachedStage, plan = searchPlan(options, profile),
   emit = () => {},
   now = new Date().toISOString()
 }) {
-  const sources = [],
+  const sources = retainedSources ? structuredClone(retainedSources) : [],
     warnings = [];
   for (const o of options.filter(o => ambiguous(o.name))) warnings.push('Add the display size and chip for ' + o.name +
     ' to match the exact model.');
@@ -52,12 +52,13 @@ export async function research({
     });
   }
   checkSourceDates(sources);
+  if (!retainedSources && sources.length && saveEvidence) await saveEvidence(sources);
   emit({
     stage: 'Checked sources and option versions',
     sources: sources.length
   });
-  const analysis = await analyze(sources,options,profile,ai,cache,warnings);
-  const rows = evaluate(options, profile, sources, now, analysis.facts);
+  const analysis = await analyze(sources,options,profile,ai,cache,warnings,{interests,now,emit:recordCachedStage});
+  const rows = analysis.rows || evaluate(options, profile, sources, now, analysis.facts);
   emit({
     stage: 'Checked measurements and conflicts'
   });
