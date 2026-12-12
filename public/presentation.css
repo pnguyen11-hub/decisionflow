@@ -1,20 +1,27 @@
-main section { padding-block: clamp(32px,7vh,88px); outline: none }
-#start { display:grid; grid-template-columns: 1.45fr 1fr; align-items:center; gap:7%; min-height:80vh }
+.wrap { width:min(92%,1600px) }
+.nav { min-height:76px; height:auto; gap:16px; padding-block:2vh }
+.brand { font-size:clamp(1.4rem,3.2vw,3.6rem); letter-spacing:-.04em }
+.course { margin-left:auto; color:var(--muted); font-size:clamp(1rem,1.6vw,1.8rem); font-weight:600 }
+main section { padding-block:4vh; outline:none; scroll-margin-top:20vh }
+#start { display:grid; grid-template-columns:1.7fr 1fr; align-items:center; gap:5%; min-height:82vh }
 #takeaways, #takeaways:target + #start { display:none }
-#takeaways:target { display:block; max-width:900px; margin:auto }
-main h1, #lessons { font-size:clamp(2rem,5vw,4.8rem); margin:12px 0 28px; letter-spacing:-.05em }
-main .lines p { flex-direction:column; gap:6px; padding-block:18px }
-main .lines p b { color:var(--blue); font-size:1rem }
-main .lines p span { font-size:clamp(1rem,1.45vw,1.35rem); line-height:1.45; color:var(--ink) }
-main nav { display:grid; gap:20px }
-main nav a { display:block; padding:clamp(22px,3vw,42px); border:1px solid var(--line); border-radius:24px; background:var(--paper); box-shadow:var(--shadow) }
-main nav a:first-child { background:var(--soft) }
-main nav a:hover { border-color:var(--blue) }
-main nav span { float:right; font-size:1.65rem; color:var(--blue) }
-main nav h2 { font-size:clamp(1.5rem,2.5vw,2.4rem); margin:0 0 8px }
-main nav p { color:var(--muted) }
-#takeaways .button { margin-top:24px }
-@media(max-width:760px) {
+#takeaways:target { display:block; max-width:1200px; margin:auto }
+main h1, #lessons { font-size:clamp(2rem,3.4vw,4rem); margin:6px 0 3vh; letter-spacing:-.05em }
+main .lines { display:grid; gap:2.6vh }
+main .lines p { flex-direction:column; gap:5px; padding:0 0 0 1.2em; border:0; border-left:4px solid var(--blue) }
+main .lines p b { color:var(--blue); font-size:clamp(1rem,1.5vw,1.7rem) }
+main .lines p span { font-size:clamp(1rem,min(1.47vw,2.55vh),1.65rem); line-height:1.38; color:var(--ink) }
+main nav { display:grid; gap:3vh }
+main nav a { display:flex; flex-direction:column; justify-content:center; position:relative; padding:2.4vw; min-height:25vh; border:1px solid var(--line); border-radius:24px; background:var(--paper); box-shadow:var(--shadow); text-decoration:none; color:var(--ink) }
+main nav a:first-child { background:var(--primary); color:var(--on-primary); border-color:transparent }
+main nav a:hover { outline:3px solid var(--blue); outline-offset:4px }
+main nav span { position:absolute; top:12%; right:8%; font-size:1.8rem }
+main nav h2 { font-size:clamp(1.5rem,3vw,3.6rem); margin:16px 0 8px }
+main nav p { font-size:clamp(1rem,1.4vw,1.6rem) }
+#takeaways .button { margin-top:4vh }
+@media(max-width:800px) {
   #start { grid-template-columns:1fr; gap:28px }
-  .brand { font-size:1rem }
+  .nav { flex-wrap:wrap; gap:8px }
+  .course { order:3; width:100% }
+  main nav a { min-height:140px; padding:24px }
 }

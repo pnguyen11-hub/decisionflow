@@ -1295,3 +1295,6 @@ select,
 
 .story .section-title .button { margin-top: 24px }
 .story .lines p { flex-direction: column; gap: 4px }
+
+#deck-return { padding-top:16px }
+#deck-return small { display:inline-block; margin:6px }

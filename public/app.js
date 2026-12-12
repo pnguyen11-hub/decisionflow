@@ -112,6 +112,8 @@ document.querySelector('.skip').onclick = e => {
   main.focus();
 };
 async function start() {
+  if(new URLSearchParams(location.search).get('from')==='presentation')
+    document.getElementById('deck-return').hidden=false;
   if(location.protocol==='https:'&&!document.querySelector('meta[name="df-private"]')){
     try{
       const status=await (await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3000)})).json();
