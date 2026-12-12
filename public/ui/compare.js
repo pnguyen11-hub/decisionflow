@@ -330,11 +330,11 @@ export function comparison(onReport, old,siteKey) {
       try {
         let report;
         if (live) {
-          progress.textContent = 'Request sent. Checking access and shared allowance…';
+          progress.textContent = web?'Checking browser security…':'Checking access and shared allowance…';
           let token;
           if(web){
             token=await new Promise((resolve,reject)=>{
-              const fail=()=>reject(Error('Security check unavailable.'));
+              const fail=()=>{clearTimeout(timer);reject(Error('Security check unavailable. Allow Cloudflare challenges and reload the page.'));};
               const timer=setTimeout(fail,90000);
               const render=()=>{
                 if(!pending||!form.isConnected)return fail();
@@ -352,6 +352,7 @@ export function comparison(onReport, old,siteKey) {
             });
             if(!form.isConnected)return;
           }
+          progress.textContent='Checking the research allowance…';
           const resp = await fetch('/api/research', {
             method: 'POST',
             headers: {
@@ -386,8 +387,9 @@ export function comparison(onReport, old,siteKey) {
       } catch (err) {
         error.textContent = !operator&&/neuron|workers ai|tavily|allowance|launcher|HTTP|API key/i.test(err.message)?'Research is paused. Ask the host to check the free allowance, or use saved evidence.':err.message;
         if(web&&live){
-          els.method.value='documents';estimate();
-          error.textContent=(/^(Daily limit|Another comparison)/.test(err.message)?err.message:'Live research unavailable.')+' Manual mode selected. Choose Build comparison to use your notes, edit options or open the saved report above.';
+          const safe=/^(Daily limit|Another comparison|Security check unavailable|The browser security|The free search balance|The research allowance or cache|AI readiness failed|Research stopped during|The research service|Check your comparison input)/;
+          const message=safe.test(err.message)?err.message:'The connection ended before the report was ready. Some usage may count.';
+          error.textContent=message+' You can choose manual comparison or explore the saved report above.';
         }
         if (err.allowance) {
           const out = main.querySelector('[data-allowance]');

@@ -1,6 +1,7 @@
 name = "decisionflow"
 main = "./src/worker.js"
 compatibility_date = "2026-12-04"
+compatibility_flags = ["fetch_redirect_error"]
 workers_dev = true
 preview_urls = false
 keep_vars = true
@@ -27,6 +28,7 @@ command = "node scripts/prepare-assets.js"
 # Safe release defaults. Live activation requires a separately approved version.
 [vars]
 PUBLIC_ORIGIN = "https://decisionflow.pnguyen11.workers.dev"
-PUBLIC_RESEARCH = "off"
+# keep_vars preserves the operator switch and its original seven-day expiry.
+# Without PUBLIC_RESEARCH and FREE_PLANS_CHECKED_AT the server stays off.
 WORKERS_PLAN = "free"
 TAVILY_PAYGO = "disabled"

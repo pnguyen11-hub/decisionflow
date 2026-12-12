@@ -5,11 +5,10 @@ import {
   DatabaseSync
 } from 'node:sqlite';
 import {
-  ResearchUsage,
   limits
 } from '../src/usage.js';
 import {
-  createWorker
+  ResearchUsage, createWorker
 } from '../src/worker.js';
 import {
   ResearchError,
@@ -332,4 +331,27 @@ test('provider quota rejection stops without retry or secret exposure',async t=>
  const body=await (await publicWorker.fetch(publicRequest(),publicEnv())).text();
  assert.equal(calls.filter(u=>u.endsWith('/search')).length,1);
  assert.doesNotMatch(body,/private-test-secret|fixture-only/);
+});
+test('public phone comparison uses one shared object call and never follows redirects', async t=>{
+ const calls=fakePublic(t);
+ const env=publicEnv(),stub=env.RESEARCH_USAGE.get(),routes=[];
+ env.RESEARCH_USAGE.get=()=>({fetch:(url,init)=>{routes.push(url);return stub.fetch(url,init)}});
+ const raw=await publicWorker.fetch(publicRequest({profile:'phone',options:[{name:'iPhone 16'},{name:'iPhone 17'}],
+   interests:{owner:true,review:true,price:true}}),env);
+ const report=await readStream(raw,()=>{});
+ assert.deepEqual(routes,['https://usage/run']);
+ assert.equal(calls[0],'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+ assert.equal(calls[1],'https://api.tavily.com/usage');
+ assert.ok(calls.length>2&&calls.length<=10);
+ assert.ok(report.workersAICalls>0&&report.workersAICalls<=4);
+ for(const call of globalThis.fetch.mock.calls)assert.equal(call.arguments[1].redirect,'error');
+ const config=await (await import('node:fs/promises')).readFile(new URL('../wrangler.toml',import.meta.url),'utf8');
+ assert.match(config,/^compatibility_flags\s*=\s*\[.*"fetch_redirect_error"/m);
+});
+test('failed security verification leaves both public attempts and the provider budget untouched',async t=>{
+ const env=publicEnv(),calls=fakePublic(t);
+ for(let i=0;i<3;i++)assert.equal((await publicWorker.fetch(publicRequest({},{'x-turnstile':'bad'}),env)).status,403);
+ assert.ok(calls.every(u=>u.endsWith('/siteverify')));
+ for(let i=0;i<2;i++)await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
 });

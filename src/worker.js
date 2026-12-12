@@ -19,10 +19,7 @@ import {
   tavily, tavilyExtract,
   ResearchError
 } from './providers.js';
-export {
-  ResearchUsage
-}
-from './usage.js';
+import {ResearchUsage as Ledger} from './usage.js';
 const json = (data, status = 200) => Response.json(data, {
   status,
   headers: {
@@ -123,14 +120,14 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
       }
       let run;
       try {
-        const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
+        const stub = publicRun?.ledger ?? env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
         if(publicRun){
           const blocked=await publicRun.begin(stub,requestId);
           if(blocked)return blocked;
         }
-        run = await prepareRun(stub, planFor(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts);
+        run = await prepareRun(stub, planFor(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts, !!publicRun);
       } catch(e) {
-        if(publicRun)return json({error:'Research unavailable. Use manual comparison or a saved example.'},503);
+        if(publicRun)return publicRun.fail('storage',503);
         return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
       }
       let contacted = false;
@@ -306,6 +303,7 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
             });
             stages.push({stage:'analysis',status:report.analysisStatus?.state || 'offline extraction',tavilyCredits:0});
             if(!publicRun)report.stages=stages;
+            else publicRun.receipt('completed',stages);
             report.workersAICalls=stages.reduce((n,s)=>n+(s.workersAICalls||0),0);
             report.workersAINeurons=stages.filter(s=>s.workersAICalls).every(s=>Number.isFinite(s.neurons))?stages.reduce((n,s)=>n+(s.neurons||0),0):null;
             await releaseAnalysisSlot();
@@ -316,11 +314,12 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
               report
             });
           } catch (e) {
+            if(publicRun)publicRun.receipt('failed',stages);
             await releaseAnalysisSlot();
             send({
               kind: 'error',
               ...(getAllowance && { allowance: await getAllowance() }),
-              message: !publicRun&&e instanceof ResearchError ? e.message :
+              message: publicRun ? publicRun.failureMessage(e.preflight?'readiness':'processing') : e instanceof ResearchError ? e.message :
                 'The comparison could not finish. Try again later.'
             });
           } finally {
@@ -342,36 +341,76 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
     }
   };
 }
+// Keep Turnstile and network identity at the edge. The shared SQLite object
+// owns the research work so database calls stay local to its request.
+const failures={
+  security:'The browser security check failed. Refresh the page and check that Cloudflare is allowed.',
+  balance:'The free search balance could not be verified. No search started.',
+  storage:'The research allowance or cache could not be opened.',
+  readiness:'AI readiness failed. No new search was sent.',
+  processing:'Research stopped during processing. Some usage may count.',
+  service:'The research service could not complete the request.'
+};
+function failureMessage(stage){
+  console.warn('decisionflow',stage);
+  return failures[stage];
+}
+const fail=(stage,status=503)=>json({error:failureMessage(stage)},status);
+
+export class ResearchUsage extends Ledger {
+  async fetch(req){
+    if(new URL(req.url).pathname!=='/run')return super.fetch(req);
+    const env=this.env;
+    const identity=req.headers.get('X-Visitor');
+    if(!enabled(env)||req.method!=='POST'||!/^[a-f0-9]{64}$/.test(identity||''))return fail('security',403);
+    // Only the authenticated edge route can reach this binding. Keep all
+    // admission, reservation and settlement transactions on shared-v1.
+    let release;
+    const publicRun={
+      ledger:{fetch:(url,init)=>super.fetch(new Request(url,init))},
+      fail,failureMessage,
+      receipt(outcome,stages){
+        const ai=stages.filter(s=>s.workersAICalls);
+        console.info('decisionflow',JSON.stringify({outcome,aiCalls:ai.length,
+          neurons:ai.every(s=>Number.isFinite(s.neurons))?ai.reduce((n,s)=>n+s.neurons,0):null,
+          credits:stages.reduce((n,s)=>n+(s.tavilyCredits||0),0),
+          uncertain:stages.filter(s=>s.tavilyCredits===null&&s.reservedCredits).length}));
+      },
+      async begin(stub,id){
+        const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
+        const res=await post({id,visitor:identity});
+        if(!res.ok)return res.status===409?json({error:'Another comparison is running. Try later.'},409):
+          res.status===429?json({error:'Daily limit or duplicate request. Limits reset at midnight UTC.'},429):fail('storage');
+        release=()=>post({id,finish:true});
+        if(await freeSearchBudget(env,8))return fail('balance');
+      },
+      async finish(){if(release)await release().catch(()=>{});}
+    };
+    try{
+      const request=new Request(env.PUBLIC_ORIGIN+'/api/research',{method:'POST',headers:{'Content-Type':'application/json'},body:await req.text()});
+      return await createWorker(tavily,{publicRun}).fetch(request,env);
+    }catch{return fail('service');}
+    finally{if(!publicRun.streaming)await publicRun.finish();}
+  }
+}
 export default {
   async fetch(request,env){
     const {pathname:path,origin}=new URL(request.url);
     if(path!=='/api'&&!path.startsWith('/api/'))
       return ['GET','HEAD'].includes(request.method)?env.ASSETS.fetch(request):json({error:'Read only'},405);
-    const unavailable=()=>json({error:'Research paused. Use manual comparison or a saved example.'},503);
-    const denied=()=>json({error:'Live research is off or the security check failed.'},403);
-    let release;
-    const publicRun={
-      async begin(stub,id){
-        const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
-        const res=await post({id,visitor:publicRun.visitor});
-        if(!res.ok)return res.status===409?json({error:'Another comparison is running. Try later.'},409):
-          res.status===429?json({error:'Daily limit or duplicate request. Limits reset at midnight UTC.'},429):unavailable();
-        release=()=>post({id,finish:true});
-        if(await freeSearchBudget(env,8))return unavailable();
-      },
-      async finish(){if(release)await release().catch(()=>{});}
-    };
     try{
       if(path==='/api/health'&&request.method==='GET'){
         const liveResearch=enabled(env)&&origin===env.PUBLIC_ORIGIN;
         return json({status:'ok',liveResearch,...(liveResearch&&{siteKey:env.TURNSTILE_SITE_KEY})});
       }
       if(path!=='/api/research'||request.method!=='POST'||request.headers.get('origin')!==origin||
-        origin!==env.PUBLIC_ORIGIN||!enabled(env)||request.headers.get('sec-fetch-site')!=='same-origin')return denied();
-      publicRun.visitor=await visitor(request,env);
-      if(!publicRun.visitor||!await human(request,env))return denied();
-      return await createWorker(tavily,{publicRun}).fetch(request,env);
-    }catch{return unavailable();}
-    finally{if(!publicRun.streaming)await publicRun.finish();}
+        origin!==env.PUBLIC_ORIGIN||!enabled(env)||request.headers.get('sec-fetch-site')!=='same-origin')return fail('security',403);
+      const identity=await visitor(request,env);
+      if(!identity||!await human(request,env).catch(()=>false))return fail('security',403);
+      let body;
+      try{body=await input(request);}catch(e){return json({error:'Check your comparison input.'},e.status||400);}
+      const stub=env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
+      return await stub.fetch('https://usage/run',{method:'POST',headers:{'X-Visitor':identity},body:JSON.stringify(body)});
+    }catch{return fail('service');}
   }
 };

@@ -46,7 +46,7 @@ export function boundedResults(hits) {
       )
     );
 }
-export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false, allowExtract=false, reuseCachedExtracts) {
+export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false, allowExtract=false, reuseCachedExtracts, currentPlanOnly=false) {
   const post = async (route, data) => {
     const res = await stub.fetch('https://usage/' + route, { method: 'POST', body: JSON.stringify(data) });
     const result = await res.json();
@@ -74,10 +74,12 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     if(checkpoint?.sources?.some(s=>!Array.isArray(s.scopeSections)))checkpoint=null;
     const entries = new Map();
     const jobs=[],retainedHits=[];
-    for (const job of cacheCandidates(options,profile,plan)) {
+    // Public requests use only the approved queries. Private replay still
+    // supports legacy query formats from older evaluation checkpoints.
+    for (const job of currentPlanOnly ? plan : cacheCandidates(options,profile,plan)) {
       const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       let hit=(await cache({op:'get',key:k})).value;
-      if(!hit && job.query!==job.query.toLowerCase())
+      if(!currentPlanOnly && !hit && job.query!==job.query.toLowerCase())
         hit=(await cache({op:'get',key:await digest(['basic-full-v2',job.query,job.domains])})).value;
       if(!hit||entries.has(job.query)) continue;
       if(checkpoint){retainedHits.push({option:job.option,results:hit.results,retrieved:hit.retrieved});continue;}
