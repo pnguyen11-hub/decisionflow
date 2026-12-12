@@ -1292,3 +1292,6 @@ select,
 .secondary {
   border-color: var(--control-edge)
 }
+
+.story .section-title .button { margin-top: 24px }
+.story .lines p { flex-direction: column; gap: 4px }

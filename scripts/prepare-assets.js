@@ -30,3 +30,14 @@ const dir = (await readdir(language)).filter(n => n.startsWith('4.0.0')).sort((a
   Number(a.includes('best_int')))[0];
 if (!dir) throw Error('Install the English OCR language package.');
 await cp(path.join(language, dir, 'eng.traineddata.gz'), path.join(dest, 'eng.traineddata.gz'));
+
+// Keep the presentation in sync with the student's exact homepage text.
+const {readFile,writeFile}=await import('node:fs/promises');
+const page='public/presentation.html';
+const homepage=await readFile('public/index.html','utf8');
+const problem=homepage.match(/<div class="lines" id="problem-lines">[\s\S]*?<\/div>/)?.[0];
+const deck=await readFile(page,'utf8');
+const block=/<!-- problem -->[\s\S]*?<!-- end problem -->/;
+if(!problem || problem.match(/<p>/g)?.length!==3 || !block.test(deck))throw Error('Check the three problem lines.');
+const updated=deck.replace(block,()=>'<!-- problem -->'+problem+'<!-- end problem -->');
+if(updated!==deck)await writeFile(page,updated);
