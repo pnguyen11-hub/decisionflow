@@ -365,3 +365,34 @@ test('health never returns duplicate keys, secrets or malformed site keys', asyn
  }
  assert.equal((await (await publicWorker.fetch(req,publicEnv())).json()).siteKey,key);
 });
+
+test('public research replaces only the uncovered model’s owner slot and reuses recovered specs',async t=>{
+ const env=publicEnv(), searches=[];
+ const options=[{name:'iPhone 16'},{name:'iPhone 17'}];
+ const body={profile:'phone',options,interests:{price:true,owner:true,review:true}};
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+   if(url.endsWith('/siteverify'))return Response.json({success:true,hostname:'app.example',action:'research'});
+   if(url.endsWith('/usage'))return Response.json({account:{current_plan:'Researcher',plan_usage:12,plan_limit:1000,paygo_limit:0,paygo_usage:0}});
+   const req=JSON.parse(init.body);
+   assert.ok(url.endsWith('/search'));
+   searches.push(req);
+   const second=req.query.includes('17');
+   const model=second&&req.exact_match?'iPhone 12':options[Number(second)].name;
+   const results=req.country?[{title:model+' - Tech Specs',url:'https://support.apple.com/en-us/'+model.slice(-2),
+     raw_content:'# '+model+' - Tech Specs\n### Capacity^{1}\n* 256GB\n* 512GB\n### Dimensions\nWeight: 185 grams'}]:[];
+   return Response.json({results,usage:{credits:1}});
+ });
+ const run=()=>publicWorker.fetch(publicRequest(body),env).then(r=>readStream(r,()=>{}));
+ const report=await run();
+ assert.equal(searches.length,8);
+ assert.equal(new Set(searches.map(s=>s.query)).size,8);
+ assert.ok(searches.slice(0,2).every(s=>s.exact_match&&s.country==='united states'&&!s.query.includes('en-US')));
+ assert.deepEqual(searches.filter(s=>s.include_domains.includes('reddit.com')).map(s=>s.query.startsWith('"iPhone 16"')),[true]);
+ assert.equal(searches.at(-1).query,'"iPhone 17" technical specifications');
+ assert.equal(report.rows.capacity.o2.value,256);
+ assert.ok(!report.sources.some(s=>s.title.includes('12')));
+ assert.ok(report.workersAICalls<=4);
+ const again=await run();
+ assert.equal(again.rows.capacity.o2.value,256);
+ assert.equal(searches.filter(s=>s.country).length,3);
+});

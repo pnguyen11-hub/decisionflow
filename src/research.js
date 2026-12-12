@@ -70,7 +70,14 @@ export async function research({
     hits.push({results:retainedSources.map(s=>({url:s.url,title:s.title})),retrieved:now});
     await reuseExtracts({hits,options,sources,cache,seen:lookedUp,applied:appliedExtracts,loaded:loadedExtracts,emit:recordCachedStage,diagnostics:sourceDiagnostics});
   }
-  for (const [i, job] of plan.entries()) {
+  for (const [i, planned] of plan.entries()) {
+    let job=planned;
+    if(planned.alternative||planned.conditional){
+      const rows=evaluate(options,profile,sources,now,[],interests);
+      const hasSpecs=Object.entries(rows).some(([k,row])=>k!=='price'&&Number.isFinite(row[planned.option.id]?.value));
+      if(hasSpecs&&planned.conditional)continue;
+      if(!hasSpecs&&planned.alternative)job=planned.alternative;
+    }
     if (alreadyCovered(job,sources,profile,options,interests)) continue;
     // Try one reliable extract before broad follow-up searches. For a
     // fully targeted plan, preserve both options’ review and owner slots

@@ -1,4 +1,4 @@
-import {cacheCandidates} from '../public/lib/research-plan.js';
+import {cacheCandidates,specAlternative} from '../public/lib/research-plan.js';
 import { collect, alreadyCovered } from './sources.js';
 // The caller wraps each operation in a SQLite transaction (local or Durable Object).
 const week = 7 * 86400000;
@@ -92,6 +92,23 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       const k = await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       jobs.push(job);
       entries.set(job.query,{k,hit:null});
+    }
+    // A fallback shares the owner's slot. Keep its cache separate and
+    // reuse it even on offline replay. Never expand the approved plan.
+    for(const job of checkpoint?[]:plan){
+      const alternative=specAlternative(job,profile);
+      if(!alternative||entries.has(alternative.query))continue;
+      const k=await digest(['basic-full-v2',alternative.query.toLowerCase(),alternative.domains]);
+      const hit=(await cache({op:'get',key:k})).value;
+      if(hit){
+        entries.set(alternative.query,{k,hit});
+        jobs.unshift({...alternative,stage:'cached evidence'});
+      }else if(!cacheOnly){
+        entries.set(alternative.query,{k,hit:null});
+        const slot=jobs.find(j=>j.query===job.query);
+        if(slot?.stage==='owner')jobs[jobs.indexOf(slot)]={...slot,alternative};
+        else if(slot)jobs.push({...alternative,conditional:true});
+      }
     }
     if(cacheOnly && !jobs.length && !checkpoint?.sources?.length) throw Object.assign(Error('No saved public evidence for these options.'),{status:404});
     const known=[],cachedHits=[];

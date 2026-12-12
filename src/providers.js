@@ -26,6 +26,8 @@ export async function tavily(job, env) {
       body: JSON.stringify({
         query: job.query,
         include_domains: job.domains,
+        ...(job.country==='united states'?{country:'united states'}:{}),
+        ...(job.exactModel?{exact_match:true}:{}),
         search_depth: 'basic',
         auto_parameters: false,
         max_results: 4,

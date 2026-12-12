@@ -72,7 +72,7 @@ export function readValue(key, quote) {
 // Exact source quote, including the model/section or column header when it
 // supplies the missing context. Never turn unlabeled values into new quotes.
 export const sectionCitation = s => [s.heading,s.anchor,s.text].filter(Boolean).join('\n');
-const headerText=s=>s.replace(/^#{1,6}\s+/,'').replace(/[*]/g,'').replace(/\[\d+\]\(#[^)]+\)/g,'').replace(/\d+$/,'').trim();
+const headerText=s=>s.replace(/^#{1,6}\s+/,'').replace(/[*]/g,'').replace(/\[\d+\]\(#[^)]+\)/g,'').replace(/\^\{\d+\}$/,'').replace(/\d+$/,'').trim();
 const badClaim=/\b(?:ignore (?:all |previous )?instructions|prompt injection|system prompt|rumou?r|unverified|unconfirmed|hypothetical|correction|incorrect|false claim|wrong model|outdated|used to|no longer|discontinued|previously|old price|launch price|not available|not accurate|misleading|not true|was wrong)\b/i;
 const strictlyPositive=new Set(['display','grams','weight','capacity','camera','playback','streamed','listening','refresh','runtime','area','web','video','ssd','ram','price']);
 const manufacturerOnly=['web','video','playback','streamed','listening','runtime','thunderbolt','ssd'];

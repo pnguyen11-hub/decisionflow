@@ -302,11 +302,23 @@ export function searchPlan(options,profile,interests={}){
     if(job.stage==='owner')return {...job,query:name+' daily use pros cons problems'};
     if(job.stage==='review')return {...job,domains:job.domains.filter(d=>d!=='browser.geekbench.com'),query:job.query+' hands-on strengths weaknesses'};
     if(purchaseProfiles.has(profile)){
-      if(job.stage==='specifications')return {...job,query:job.query+' United States en-US'};
+      // Keep geography out of the text. Long location suffixes displaced
+      // the requested model even on manufacturer support sites.
+      if(job.stage==='specifications')return {...job,country:'united states',
+        exactModel:!job.option.url&&profile!=='laptop'&&job.option.name.length<=40&&/\d/.test(job.option.name)};
       if(job.stage.startsWith('price'))return {...job,query:job.query+' "add to cart" SKU'};
     }
     return job;
   });
+}
+// A different, shorter search on the wider manufacturer domain can
+// replace an optional discussion slot when the primary search missed.
+export function specAlternative(job,profile){
+  if(job.stage!=='owner'||!purchaseProfiles.has(profile)||job.option.url)return;
+  const root=brands.find(([rx])=>rx.test(job.option.name))?.[1];
+  if(!root)return;
+  return {stage:'specification discovery',option:job.option,domains:[root],
+    query:'"'+job.option.name.replaceAll('"','')+'" technical specifications',country:'united states'};
 }
 export function cacheCandidates(options,profile,plan=[]) {
   const oldFlags={...plan[0],price:plan.some(j=>j.stage==='price'),review:plan.some(j=>j.stage==='review'),owner:plan.some(j=>j.stage==='owner')};
