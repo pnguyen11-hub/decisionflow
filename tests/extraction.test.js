@@ -198,12 +198,12 @@ test('full priority plan shares the eight-credit ceiling and retains pricing, re
     call,search:async job=>{stages.push(job.stage);return Object.assign([hit],{credits:1});},
     extract:(u,e)=>tavilyExtract(u,e,call),stats}),()=>{});
   assert.equal(searchPlan(options,'phone',interests).length,8);
-  assert.equal(stats.extractions,1);assert.equal(stats.searches,7);
+  assert.equal(stats.extractions||0,0);assert.equal(stats.searches,8);
   assert.deepEqual(stages.filter(x=>x==='price'),['price','price']);
-  assert.ok(stages.includes('review')&&stages.includes('owner'));
+  assert.equal(stages.filter(x=>x==='owner').length,2);assert.equal(stages.filter(x=>x==='review').length,2);
   assert.equal(report.stages.reduce((sum,s)=>sum+(s.tavilyCredits||0),0),8);
   assert.equal(report.allowance.day.remaining,privateCaps.day-8);
-  assert.equal(report.rows.playback.o1.value,20);
+  assert.equal(report.rows.playback.o1.value,null);
 });
 
 test('complete specifications and nonmatching prices do not trigger extract',async t=>{

@@ -1,3 +1,4 @@
+import {purchaseConditions,purchaseProfiles,researchInterests,focusFor,purchaseTarget} from './research-plan.js';
 import { otherModel, matchesOption, confirmedDate } from './identity.js';
 import { publicURL } from './domain.js';
 import {
@@ -18,8 +19,18 @@ export function recheckLegacy(report) {
   return {...report,sources,rows:evaluate(report.options,report.profile,sources,report.date),
     highlights:(report.highlights||[]).filter(id=>sources.some(s=>s.id===id))};
 }
+import {marketSources} from './market.js';
+import {replayFindings} from './observations.js';
+export function splitGoals(context='',requirements=''){
+  const soft=[],strict=[];
+  for(const line of requirements.split(/[;\n]+/).map(v=>v.trim()).filter(Boolean)){
+    if(/^(?:(?:i )?(?:prefer|prioritize|value) )?(?:best |good )?(?:price[ \/-]*(?:to[ -]*)?performance(?: ratio)?|value for money|everyday use|daily use|best value|bang for (?:my |the )?buck)[.!]?$/i.test(line))soft.push(line);
+    else strict.push(line);
+  }
+  return {context:[context.trim(),...soft].filter(Boolean).join('; '),requirements:strict.join('; ')};
+}
 export function attachDetails(report, draft) {
-  const sources = [...report.sources];
+  const sources = marketSources(report.sources,report.profile);
   for (const [i, o] of report.options.entries()) {
     const d = draft.options[i];
     if (d?.notes?.trim()) sources.push({
@@ -28,19 +39,33 @@ export function attachDetails(report, draft) {
       category: 'User document',
       title: d.filename || o.name + ' · reviewed notes',
       url: '',
+      providedURL: d.url || '',
       excerpt: d.notes.trim().slice(0, 2400),
       retrieved: report.date,
       published: d.published || null
     });
   }
-  const context = draft.context?.trim() || '',
-    requirements = draft.requirements?.trim() || '';
+  const {context,requirements}=splitGoals(draft.context,draft.requirements);
+  const interests={...report.insightInterests,...researchInterests([context,requirements].join(' '),draft.budget||'')};
+  if(draft.weights?.performance>=4)interests.review=true;
+  if(report.profile==='laptop'&&['batteryTest','web','video'].some(k=>draft.weights?.[k]>=4)){interests.battery=true;interests.review=true;}
+  if(['price','rent','monthly','total'].some(k=>draft.weights?.[k]>=4))interests.price=true;
+  if(purchaseProfiles.has(report.profile)){
+    interests.purchaseTarget=purchaseTarget(draft.purchaseTarget||report.insightInterests?.purchaseTarget,report.profile);
+    interests.purchaseCondition=purchaseConditions.includes(draft.purchaseCondition)?draft.purchaseCondition:(report.insightInterests?.purchaseCondition||'any');
+    if(interests.purchaseCondition!=='any')interests.price=true;
+  }
+  interests.performanceFocus=focusFor(report.profile,interests.performanceFocus);
   return {
     ...report,
     sources,
-    rows: evaluate(report.options, report.profile, sources, report.date, report.facts),
+    findings:replayFindings(sources),
+    insightInterests:interests,
+    rows: evaluate(report.options, report.profile, sources, report.date, report.facts, {...interests,localBudget:draft.budget!==''&&draft.budget!=null&&Number.isFinite(Number(draft.budget))?Number(draft.budget):null}),
     context,
     requirements,
+    decisionLimits:{budget:draft.budget!==''&&Number.isFinite(Number(draft.budget))&&draft.budget!=null?Number(draft.budget):null,
+      limits:{...draft.limits,...Object.fromEntries(Object.entries(purchaseTarget(draft.purchaseTarget,report.profile)).map(([k,value])=>[k,{operator:'min',value}]))}},
     highStakes: Boolean(draft.sensitive) || report.highStakes || highStakes([context, requirements, ...sources.filter(s => s
       .category === 'User document').map(s => s.excerpt)].join(' '))
   };

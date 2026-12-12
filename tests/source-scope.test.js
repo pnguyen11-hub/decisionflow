@@ -76,9 +76,9 @@ test('schema success with low factual acceptance is partial, never cached as a s
     calls++;if(!detail.optionId) return {response:{first:'monthly',second:'upfront',third:'term'}};
     const get=k=>passages.find(p=>p.optionId===detail.optionId&&p.criterion===k).id;
     return {response:{facts:[
-      {key:'monthly',value:999,evidenceId:get('monthly')},
-      {key:'upfront',value:999,evidenceId:get('upfront')},
-      {key:'term',value:detail.optionId==='o1'?12:6,evidenceId:get('term')}
+      {key:'monthly',evidenceId:get('upfront')},
+      {key:'upfront',evidenceId:get('monthly')},
+      {key:'term',evidenceId:get('term')}
     ],unknowns:[]}};
   }};
   const a=await stagedAnalysis(sources,options,'service',ai,cache,[]);

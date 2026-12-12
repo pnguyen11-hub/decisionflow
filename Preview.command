@@ -112,7 +112,7 @@ class Preview(SimpleHTTPRequestHandler):
                 .read_bytes()
                 .replace(
                     b"<head>",
-                    b'<head><meta name="df-private" content="' + state.encode() + b'">',
+                    b'<head>' + (b'<meta name="df-operator" content="yes">' if self.server.diagnostics else b'') + b'<meta name="df-private" content="' + state.encode() + b'">',
                     1,
                 )
             )
@@ -216,8 +216,10 @@ def main():
     parser.add_argument(
         "--setup", action="store_true", help="Reconnect provider accounts on this Mac."
     )
+    parser.add_argument("--diagnostics", action="store_true", help="Show operator-only research details locally.")
     parser.add_argument("--port", type=int, default=4173)
     parser.add_argument("--recovered", type=Path, help="Open a local replay JSON with providers disabled.")
+    parser.add_argument("--settings", type=Path, help="Local settings JSON for the recovered report (budget and numeric limits only).")
     parser.add_argument("--goals", default="", help="Restore missing goals for a recovered report.")
     args = parser.parse_args()
     recovered = None
@@ -228,10 +230,22 @@ def main():
             report = json.loads(args.recovered.read_text(encoding="utf-8"))
         except (ValueError, UnicodeError):
             parser.error("Choose the recovered DecisionFlow JSON report.")
-        if not isinstance(report, dict) or report.get("version") != 1 or not report.get("sources"):
+        if not isinstance(report, dict) or report.get("version") != 1 or not isinstance(report.get("sources"), list):
             parser.error("Choose the recovered DecisionFlow JSON report.")
         if not report.get("context"):
             report["context"] = args.goals[:600]
+        # Controlled evaluations wrote settings separately in their own folder.
+        # Only load the local budget/limits, never account data or arbitrary settings.
+        settings_path = args.settings or args.recovered.with_name("evaluation-settings.json")
+        if not report.get("decisionLimits") and settings_path.is_file():
+            try:
+                if settings_path.stat().st_size > 100_000:
+                    raise ValueError("Settings file too large")
+                settings = json.loads(settings_path.read_text(encoding="utf-8"))
+                if isinstance(settings, dict):
+                    report["decisionLimits"] = {k: settings[k] for k in ("budget", "limits") if k in settings}
+            except (OSError, ValueError, UnicodeError):
+                parser.error("The recovered report settings could not be read.")
         recovered = json.dumps(report).encode()
     node = None if recovered else node_runtime()
     config = None if recovered else load_config(args.setup)
@@ -258,6 +272,7 @@ def main():
             print("The old preview is using port 4173. This private session is on port 4174.")
     with server:
         server.recovered = recovered
+        server.diagnostics = args.diagnostics
         server.config = {}
         if config:
             os.umask(0o077)

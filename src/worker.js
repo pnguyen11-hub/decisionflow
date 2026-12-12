@@ -1,3 +1,6 @@
+import {enabled,human,visitor} from './public-access.js';
+import {freeSearchBudget} from './tavily-budget.js';
+import {purchaseConditions,purchaseProfiles,performanceFocuses,focusFor,purchaseTarget} from '../public/lib/research-plan.js';
 import {checkAnalysis,model as analysisModel} from './analysis.js';
 import {maxRequestBytes} from '../public/lib/ai-budget.js';
 import { prepareRun } from './cache.js';
@@ -66,8 +69,8 @@ async function input(request) {
     throw Error('The request could not be read.');
   }
 }
-export function createWorker(provider = tavily, { getAllowance, reportReady, recordStages,
-  extractProvider = provider===tavily?tavilyExtract:null } = {}) {
+export function createWorker(provider = tavily, { publicRun, getAllowance, reportReady, recordStages,
+  extractProvider = provider===tavily?tavilyExtract:null, planFor=searchPlan } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -87,10 +90,10 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
       if (request.headers.has('origin') && request.headers.get('origin') !== url.origin) return json({
         error: 'Use this site to start research.'
       }, 403);
-      if (!env.DECISIONFLOW_ACCESS_CODE || !env.TAVILY_API_KEY || !env.RESEARCH_USAGE) return json({
+      if ((!publicRun&&!env.DECISIONFLOW_ACCESS_CODE) || !env.TAVILY_API_KEY || !env.RESEARCH_USAGE) return json({
         error: 'Live research is unavailable. You can explore the sample report.'
       }, 503);
-      if (!await authorized(request.headers.get('authorization'), env.DECISIONFLOW_ACCESS_CODE)) return json({
+      if (!publicRun&&!await authorized(request.headers.get('authorization'), env.DECISIONFLOW_ACCESS_CODE)) return json({
         error: 'Check your access code.'
       }, 401);
       let options, profile, requestId, cacheOnly, offline, interests;
@@ -100,10 +103,17 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         cacheOnly=offline || body?.action==='retry-analysis';
         if ((!cacheOnly && body?.action !== 'research') || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
           throw new ResearchError('Use the final Research button to authorize this request.', 400);
-        interests=Object.fromEntries(['price','review','owner'].filter(k=>body.interests?.[k]===true).map(k=>[k,true]));
+        interests=Object.fromEntries(['price','review','owner','battery','compatibility'].filter(k=>body.interests?.[k]===true).map(k=>[k,true]));
         requestId = body.requestId;
         options = validateOptions(body?.options);
+        if(publicRun&&(cacheOnly||options.length!==2))return json({error:'Choose two options for live research.'},400);
         profile = resolveProfile(options.map(o => o.name), body?.profile);
+        if(purchaseProfiles.has(profile)){
+          interests.purchaseCondition=purchaseConditions.includes(body.interests?.purchaseCondition)?body.interests.purchaseCondition:'any';
+          if(interests.purchaseCondition!=='any')interests.price=true;
+        }
+        interests.purchaseTarget=purchaseTarget(body.interests?.purchaseTarget,profile);
+        interests.performanceFocus=focusFor(profile,performanceFocuses.includes(body.interests?.performanceFocus)?body.interests.performanceFocus:'daily');
         const allowed=criteriaFor(profile,options.map(o=>o.name));
         interests.priorityKeys=allowed.filter(k=>Array.isArray(body.interests?.priorityKeys)&&body.interests.priorityKeys.includes(k));
       } catch (e) {
@@ -114,8 +124,13 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
       let run;
       try {
         const stub = env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
-        run = await prepareRun(stub, searchPlan(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts);
+        if(publicRun){
+          const blocked=await publicRun.begin(stub,requestId);
+          if(blocked)return blocked;
+        }
+        run = await prepareRun(stub, planFor(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts);
       } catch(e) {
+        if(publicRun)return json({error:'Research unavailable. Use manual comparison or a saved example.'},503);
         return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
       }
       let contacted = false;
@@ -215,7 +230,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         const stage={stage:job.stage,optionId:job.option.id,tavilyCredits:0,status:'not sent'};
         stages.push(stage);
         return dispatch('search',async()=>{
-          stage.status='awaiting provider'; stage.tavilyCredits=null;
+          stage.status='awaiting provider'; stage.tavilyCredits=null;stage.reservedCredits=1;
           recordStages?.(stages);
           try {
             const results=await provider(job,env);
@@ -226,6 +241,8 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
           } catch(e) {
             stage.status=e.rejectedBeforeSearch?'rejected':'charge unconfirmed';
             stage.tavilyCredits=e.rejectedBeforeSearch?0:(e.providerCredits??null);
+            if(e.rejectedBeforeSearch)stage.reservedCredits=0;
+            if(e.searchTimeout){stage.status='timeout · charge unconfirmed';stage.reason='Credit held; no automatic retry';}
             recordStages?.(stages);
             throw e;
           }
@@ -265,6 +282,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
         });
       }
       const encoder = new TextEncoder();
+      if(publicRun)publicRun.streaming=true;
       const stream = new ReadableStream({
         async start(controller) {
           const send = data => controller.enqueue(encoder.encode(JSON.stringify(data) + '\n'));
@@ -287,7 +305,7 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
               })
             });
             stages.push({stage:'analysis',status:report.analysisStatus?.state || 'offline extraction',tavilyCredits:0});
-            report.stages=stages;
+            if(!publicRun)report.stages=stages;
             report.workersAICalls=stages.reduce((n,s)=>n+(s.workersAICalls||0),0);
             report.workersAINeurons=stages.filter(s=>s.workersAICalls).every(s=>Number.isFinite(s.neurons))?stages.reduce((n,s)=>n+(s.neurons||0),0):null;
             await releaseAnalysisSlot();
@@ -302,13 +320,13 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
             send({
               kind: 'error',
               ...(getAllowance && { allowance: await getAllowance() }),
-              message: e instanceof ResearchError ? e.message :
+              message: !publicRun&&e instanceof ResearchError ? e.message :
                 'The comparison could not finish. Try again later.'
             });
           } finally {
             try { await releaseAnalysisSlot(); } finally {
               try { recordStages?.(stages); } finally {
-                try { await run.finish(contacted); } finally { controller.close(); }
+                try { await run.finish(contacted); } finally { try {await publicRun?.finish();} finally {controller.close();} }
               }
             }
           }
@@ -324,4 +342,36 @@ export function createWorker(provider = tavily, { getAllowance, reportReady, rec
     }
   };
 }
-export default createWorker();
+export default {
+  async fetch(request,env){
+    const {pathname:path,origin}=new URL(request.url);
+    if(path!=='/api'&&!path.startsWith('/api/'))
+      return ['GET','HEAD'].includes(request.method)?env.ASSETS.fetch(request):json({error:'Read only'},405);
+    const unavailable=()=>json({error:'Research paused. Use manual comparison or a saved example.'},503);
+    const denied=()=>json({error:'Live research is off or the security check failed.'},403);
+    let release;
+    const publicRun={
+      async begin(stub,id){
+        const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
+        const res=await post({id,visitor:publicRun.visitor});
+        if(!res.ok)return res.status===409?json({error:'Another comparison is running. Try later.'},409):
+          res.status===429?json({error:'Daily limit or duplicate request. Limits reset at midnight UTC.'},429):unavailable();
+        release=()=>post({id,finish:true});
+        if(await freeSearchBudget(env,8))return unavailable();
+      },
+      async finish(){if(release)await release().catch(()=>{});}
+    };
+    try{
+      if(path==='/api/health'&&request.method==='GET'){
+        const liveResearch=enabled(env)&&origin===env.PUBLIC_ORIGIN;
+        return json({status:'ok',liveResearch,...(liveResearch&&{siteKey:env.TURNSTILE_SITE_KEY})});
+      }
+      if(path!=='/api/research'||request.method!=='POST'||request.headers.get('origin')!==origin||
+        origin!==env.PUBLIC_ORIGIN||!enabled(env)||request.headers.get('sec-fetch-site')!=='same-origin')return denied();
+      publicRun.visitor=await visitor(request,env);
+      if(!publicRun.visitor||!await human(request,env))return denied();
+      return await createWorker(tavily,{publicRun}).fetch(request,env);
+    }catch{return unavailable();}
+    finally{if(!publicRun.streaming)await publicRun.finish();}
+  }
+};

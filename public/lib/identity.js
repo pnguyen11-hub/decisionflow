@@ -11,6 +11,12 @@ const quoteRx = (s) => s.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, '\\$&');
 // Derive a family from the requested name so an unlisted brand can still have distinct generations.
 export function otherModel(text, name) {
   const requested = clean(name);
+  const variantText=s=>clean(s).replace(/[^a-z0-9]+/g,' ');
+  const generation=variantText(name).match(/\b([a-z]+\d+[a-z]*)\s+gen(?:eration)?\s*(\d+)\b(?:\s+(amd|intel|arm|snapdragon))?/i);
+  if(generation){
+    const family=new RegExp('\\b'+quoteRx(generation[1])+'\\s+gen(?:eration)?\\s*(\\d+)\\b(?:\\s+(amd|intel|arm|snapdragon))?','gi');
+    if([...variantText(text).matchAll(family)].some(m=>m[1]!==generation[2]||generation[3]&&m[2]&&m[2]!==generation[3]))return true;
+  }
   const model = requested.match(/(?:^|\s)([a-z]{2,})\s+([a-z]{0,3}\d+[a-z]?)\b/i);
   if (!model || /^(inch|macbook|pro|air|gb)$/i.test(model[1])) return false;
   const family = new RegExp(
@@ -34,8 +40,17 @@ const normalize = (s) =>
     .normalize('NFKC')
     .replace(/[‐‑–—]/g, '-')
     .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\bgen(?:eration)?\s*(\d+)\b/g,'gen $1')
     .trim();
+// Generic product-type words at the end of a name are not a model variant.
+export const canonicalName=name=>{
+  const raw=String(name||'').trim(),stripped=raw.replace(/\s+(?:laptops?|notebooks?|smartphones?|devices?)$/i,'');
+  return stripped.split(/\s+/).filter(t=>!/^(?:a|an|the)$/i.test(t)).length>=2?stripped:raw;
+};
+export const normalizedModel=name=>normalize(canonicalName(name));
 export function matchesOption(title, name) {
+  title=String(title||'').normalize('NFKC').replace(/\s+/g,' ');
+  name=canonicalName(name);
   if (
     ambiguous(name) ||
     otherModel(title, name) ||
@@ -48,6 +63,10 @@ export function matchesOption(title, name) {
       found = iPhoneModelsIn(title);
     if (asked.length && (!found.length || found.some((model) => model !== asked[0]))) return false;
   }
+  // Generations and processor-family qualifiers must be adjacent to the
+  // specified model, not borrowed from an unrelated model in the title.
+  const gen=normalize(name).match(/\b([a-z]+\d+[a-z]*) gen (\d+)(?: (amd|intel|arm|snapdragon))?\b/);
+  if(gen&&!new RegExp('\\b'+gen[1]+' gen '+gen[2]+(gen[3]?' '+gen[3]:'')+'\\b','i').test(text))return false;
   const terms = normalize(name)
     .split(' ')
     .filter((t) => !['the', 'a', 'an', 'inch', 'in'].includes(t));
@@ -71,7 +90,7 @@ export function matchesOption(title, name) {
     [...title.matchAll(editions)].some((m) => !new RegExp('\\b' + m[1] + '\\b', 'i').test(name))
   )
     return false;
-  return terms.every((t) => text.includes(' ' + t + ' '));
+  return terms.length>0&&terms.every((t) => text.includes(' ' + t + ' '));
 }
 
 export function confirmedDate(published, title, category, excerpt, now) {
@@ -100,7 +119,7 @@ export function confirmedDate(published, title, category, excerpt, now) {
 // can share a page with other options, while its individual sections stay scoped.
 export function mentionsOption(text, name) {
   if (!name || ambiguous(name)) return false;
-  const parts=normalize(name).split(' ');
+  const parts=normalizedModel(name).split(' ');
   const pattern=new RegExp('(?:^| )'+parts.map(quoteRx).join(' +')+'(?= |$)','g');
   const normalized=normalize(String(text||''));
   for (const hit of normalized.matchAll(pattern)) {
@@ -108,4 +127,38 @@ export function mentionsOption(text, name) {
     if (!/^ (?:pro max|pro xl|plus|mini|ultra|pro|lite|max|xl|fe)\b/.test(rest)) return true;
   }
   return false;
+}
+
+// Official aliases are grounded in this publisher's own identity and an
+// explicit model-to-code association on the same page. Do not infer a
+// generation or processor from a bare type code or a shop's title.
+export function officialIdentityNames(item,option){
+  const full=canonicalName(option.name),names=[full];
+  let host;try{host=new URL(item.url).hostname.toLowerCase().split('.')}catch{return names;}
+  const words=full.split(/\s+/);
+  if(words.length>=3&&host.includes(words[0].toLowerCase()))names.push(words.slice(1).join(' '));
+  const raw=String(item.raw_content||item.content||'').slice(0,40000);
+  const lines=raw.split(/\r?\n/);
+  const codePattern=/\b(?:machine\s+type|model\s+code|product\s+code|model\s+number|model\s+identifier|type|part\s+number|SKU)\s*[: ]\s*([A-Z0-9][A-Z0-9-]{2,17}(?:,\d{1,3})?)(?:\s*[,/]\s*([A-Z0-9][A-Z0-9-]{2,17}(?:,\d{1,3})?))?/i;
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i].trim().replace(/^#{1,6}\s+|^[-*]\s+/,'').replace(/\*/g,'');
+    if(line.length>180||/\b(?:other|related|compatible with|accessories|compare|vs|versus|not|except)\b/i.test(line))continue;
+    if(!names.some(n=>matchesOption(line,n))||otherModel(line,full))continue;
+    const direct=line.match(codePattern);
+    // Explicit declaration, not just a product mention near a different
+    // code in a menu, accessory document, or shopping recommendation.
+    const declaration=x=>normalizedModel(x.replace(/^(?:model|product(?: name)?|device(?: name)?)\s*:\s*/i,'').replace(/[:;(,\s]+$/,''));
+    const exact=names.map(normalizedModel);
+    const inline=direct&&exact.includes(declaration(line.slice(0,direct.index)));
+    const standalone=exact.includes(declaration(line));
+    const next=lines[i+1]?.trim().replace(/^[-*]\s+/,'').replace(/\*/g,'')||'';
+    const following=/^(?:machine\s+type|model\s+code|product\s+code|model\s+number|model\s+identifier|type|part\s+number|SKU)\s*:/i.test(next)?next.match(codePattern):null;
+    const m=inline?direct:standalone?following:null;
+    if(!m)continue;
+    for(const rawCode of m.slice(1).filter(Boolean)) {
+      const code=rawCode.replace(/,$/,'');
+      if(/[a-z]/i.test(code)&&/\d/.test(code)&&!/^gen\d+$/i.test(code)&&!names.includes(code))names.push(code);
+    }
+  }
+  return names.slice(0,10);
 }

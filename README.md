@@ -2,13 +2,17 @@
 
 A research workspace for comparing two to four options. Enter two names to search the web and compare the results. You can also add links or notes and see how your priorities affect the report. Built by Phu Thanh Nguyen for BMIS 235.
 
+## Public release candidate
+
+Public live mode compares two options. Enter the names, choose priorities, read the privacy notice and click **Research these options**. No developer code or Neuron entry is needed. When live research is unavailable, use the saved phone example or compare two to four options manually. Unverified information may be missing. Check sources and purchase terms before deciding.
+
 ## Try it privately
 
 On this Mac, double-click **Preview.command**. On the first launch, Terminal asks you to connect Tavily and Cloudflare Workers AI. Use a Tavily Free account with pay-as-you-go off and a Workers Free account. Enter the Tavily API key, Cloudflare account ID and account-scoped Workers AI API token in the hidden prompts. The launcher can remember this connection in Mac Keychain. Use **Workers AI > Use REST API** in the Cloudflare dashboard for the token and account ID. The production Worker’s existing encrypted secrets and bindings stay in Cloudflare.
 
 To open the recovered iPhone comparison on this Mac, double-click **Open-Recovered.command**. It reads the JSON from the adjacent recovered-research folder, opens the normal report tabs, and disables provider access. For another report run `python3 Preview.command --recovered /path/to/report.json`.
 
-The launcher opens a one-use sign-in link on 127.0.0.1. In that browser, enter two names such as **iPhone 15** and **iPhone 16**, then choose **Review criteria and cost**. Enter goals or deal-breakers if you wish. The final **Research these options** button shows the maximum cost above it. Only activating that button starts a run. Enter, navigation, preference edits and refresh do not start research. Links, files and notes are optional. Manual-only mode appears only when you have added notes. With no provider connection, the app explains the setup step and still offers the labeled sample. The launcher uses port 4174 if the old preview already occupies port 4173. Each port has its own browser library.
+The launcher opens a one-use sign-in link on 127.0.0.1. In that browser, enter two names such as **iPhone 15** and **iPhone 16**, then choose **Review priorities**. Enter goals or deal-breakers if you wish. The final **Research these options** button shows the maximum cost above it. Only activating that button starts a run. Enter, navigation, preference edits and refresh do not start research. Links, files and notes are optional. Manual-only mode appears only when you have added notes. With no provider connection, the app explains the setup step and still offers the labeled sample. The launcher uses port 4174 if the old preview already occupies port 4173. Each port has its own browser library.
 
 [Open Tavily](https://app.tavily.com/) · [Cloudflare account and token instructions](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
 
@@ -42,7 +46,7 @@ Private testing allows 120 combined Tavily credits per UTC day, 800 per UTC mont
 
 The AI ledger reserves each bounded stage before paid research, settles the verified provider-reported Neurons, and releases only undispatched slots. Missing usage, timeouts and expired dispatched slots retain their full estimates. Expired undispatched reservations are recovered after ten minutes. Reservations and settlement are atomic across sessions; a stage cannot dispatch twice. Earlier day's records are preserved, including recent uncertain charges across midnight. Legacy call totals are preserved and current-day legacy Neurons require verified receipts; unaccounted legacy charges block live AI until reconciled or reset. Tavily uses the existing counters and refund rules. Opening a report costs nothing.
 
-Before live AI, confirm the **whole account's** current UTC-day Neurons used in the Terminal launcher, Workers Free, and that other AI workloads are paused. The local budget conservatively adds the account-wide reading to local charges and reservations, even when those figures may overlap. It never reduces the day's highest confirmed reading. Confirmations expire after 15 minutes or at the UTC reset. This is a manual account check, not a provider analytics API or a guarantee against unreported concurrent outside-account activity. Reopen the launcher to refresh it. No Cloudflare configuration or credentials are changed.
+Before private live AI, confirm the **whole account's** current UTC-day Neurons used in the Terminal launcher, Workers Free, and that other AI workloads are paused. The local budget conservatively adds the account-wide reading to local charges and reservations, even when those figures may overlap. It never reduces the day's highest confirmed reading. Confirmations expire after 15 minutes or at the UTC reset. This is a manual account check, not a provider analytics API or a guarantee against unreported concurrent outside-account activity. Reopen the launcher to refresh it. No Cloudflare configuration or credentials are changed.
 
 For scripted private use, the same server credentials and `DECISIONFLOW_FREE_ONLY=1` are required, along with a fresh server-side `DECISIONFLOW_AI_ACCOUNT_SNAPSHOT` (the launcher supplies it). Without current confirmation, live AI is blocked; cached-only reports remain available. Interactive setup uses Mac Keychain if you choose to remember it. To replace that local connection, run `python3 Preview.command --setup`. To forget it, remove the item named `com.decisionflow.private-research.v1` in Keychain Access. No sign-in is needed to view the sample.
 
@@ -52,7 +56,7 @@ Choose **Rebuild from saved searches** for offline extraction. Choose **Retry Wo
 
 ## How the research works
 
-1. The Worker checks the access code, request size, origin and public URL format. The search adapter sends only the option name and public website hints to a fixed Tavily endpoint. It never directly fetches a user-supplied URL.
+1. The public Worker checks Turnstile, request size, origin and public URL format. The search adapter sends only the option name and public website hints to a fixed Tavily endpoint. It never directly fetches a user-supplied URL.
 2. The search plan begins with a short exact-name query. It checks roughly three quarters of the specification rows before skipping a general follow-up. Search slots can also check current prices, independent testing and firsthand owner accounts when the goals call for them. Cached results, including earlier query formats, are checked first. Each comparison plans at most eight combined Tavily credits. Use cached Search and Extract content first. If a missing criterion can plausibly be recovered from a reliable result URL, at most one basic Extract batch covers up to four distinct URLs (one target per option). Full Markdown is preserved and processed by the same model-scoped validator, with successful raw extracts cached for seven days. The optional batch uses one of the original slots and may replace a generic follow-up. Targeted pricing queries and the first requested review/owner queries keep their slots. The provider charges one credit per five successful basic URL extractions; reserve one internally even when a successful partial batch reports zero. Refund only confirmed no-charge failures. No advanced extraction or automatic retries. Duplicate URLs or repeated excerpts for the same option are retained once.
 3. Each retained source has an option ID, title, category, excerpt, URL, retrieval time and publication date when known. Official, community, marketplace, known review, user-supplied and other sources have distinct labels. A source outside the known publisher list stays visible with a lower level of trust.
 4. A numerical claim needs a supported label, unit and measurement basis in the source excerpt. Its source ID must belong to the option. Web battery and video streaming have separate rows. Optional SSD sizes cannot set base storage. Unknown, mismatched or conflicting values cannot enter the ranking.
@@ -71,25 +75,19 @@ For selected criteria such as commute, price and task time, confirm that the rou
 
 A scenario sums the known purchase or upfront charge, monthly charges times the horizon, and any extra costs entered by the user. Refundable deposits and unspecified costs are excluded. A missing main cost yields an unknown total. A scenario can start with a hypothetical price even when the current price is unknown. Assumed prices stay in the scenario. Goals suggest initial weights. Requirements keep a recommendation pending until checked. A value-focused report needs comparable prices. Users can include the total in fit after confirming the assumed cost coverage. The underlying evidence stays available in Comparison.
 
-## Free use and deployment
+## Public limits and release
 
-The source review found 1,000 free Tavily credits per month, one credit per basic search, 100,000 free Worker requests per day, and 10,000 free AI neurons per day. SQLite Durable Objects are available on Workers Free. The project caps its own use below the provider search allowance. The account owner should verify the account is on Workers Free and Tavily Free with pay-as-you-go off before approving release. The code cannot inspect those account billing settings.
+Public research defaults to off. The owner must confirm Workers Free, Tavily Researcher Free, disabled pay-as-you-go and disabled auto-upgrade. The server checks Tavily before each admitted comparison. Workers AI usage is reserved locally. The app cannot see all other Workers AI activity.
 
-Official references: [Tavily credits](https://docs.tavily.com/documentation/api-credits), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/), [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+| Guard | Upper limit |
+| --- | --- |
+| Live attempts | 2 per network and 10 total per UTC day |
+| Active comparisons | One at a time, with a ten-minute lock |
+| Uncached starts | 3 per fixed ten-minute window |
+| Tavily | 8 per comparison, 24 per UTC day, 800 per month |
+| Workers AI | 4 calls including readiness and an estimated 476 Neurons per comparison |
+| Public AI ledger | 40 calls and 8,000 Neurons per UTC day |
 
-The Worker uses the existing encrypted bindings `TAVILY_API_KEY`, `DECISIONFLOW_ACCESS_CODE`, and the existing `AI` binding. One SQLite Durable Object, `RESEARCH_USAGE`, checks headroom before a run, holds a lock for matching options, and charges individual calls as they are dispatched. A confirmed rejection or a known failure before connecting returns the search allowance. A timeout after dispatch remains counted. The private preview uses the same evidence cache protocol and separate local caps.
+An admitted attempt can count even if a provider fails. Shared Wi-Fi can share a limit. Changing networks can change the visitor count. The global cap still applies. Public evidence is cached for up to seven days. Use public names and links only. Saved reports are stored in the browser.
 
-| Environment setting | Default maximum |
-| --- | ---: |
-| MONTHLY_SEARCH_CAP | 800 combined Tavily credits per UTC month |
-| DAILY_SEARCH_CAP | 24 combined Tavily credits per UTC day |
-| TEN_MINUTE_RUN_CAP | 3 authorized runs per fixed 10-minute window |
-| DAILY_AI_CAP | Existing public cap of 4 calls per UTC day (private preview uses 64) |
-
-The settings can lower these ceilings. Zero disables the corresponding allowance. The app makes no automatic background calls. Other applications using the same provider account can use part of its free quota.
-
-**Release gate.** The development branch is for private review. The custom Workers build stops non-main CI builds before asset preparation. The production workflow remains the existing GitHub `main` integration and Wrangler deploy command. After the owner approves merging and public deployment, the reviewed change can enter `main`. The build must install package dependencies, generate the local readers, and apply the checked-in SQLite migration. Keep the existing secrets and AI binding. After deployment, check `/api/health`, open the public sample, and run one authorized comparison. Confirm its excerpts and model IDs against the original sources before classroom testing.
-
-## Verification and remaining work
-
-See [REVIEW.md](REVIEW.md) for the executed checks and release limits. The retired prototype test page points to the comparison workspace. Its old API route returns 410 so it cannot bypass the shared allowance.
+See [release checks](REVIEW.md) before pushing, merging or changing live settings.

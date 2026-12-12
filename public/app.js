@@ -24,7 +24,11 @@ import {
 import {
   renderReport
 } from './ui/report.js';
-const home = main.innerHTML;
+import {archive} from './lib/demo.js';
+if(document.querySelector('meta[name="df-private"]')?.content==='connected')
+  main.querySelector('.intro').textContent='Compare public sources and your own notes. Research may miss prices, reviews or important details.';
+let siteKey;
+let home = main.innerHTML;
 let recovered;
 let current = null,
   refreshDraft = null,
@@ -37,7 +41,8 @@ function route() {
     main.focus();
     return;
   }
-  const tab = page === 'demo' ? id || 'overview' : section || 'overview';
+  const isExample=page==='demo'||page==='archive';
+  const tab = isExample ? id || 'overview' : section || 'overview';
   if (page === 'new') {
     comparison((report, settings) => {
       current = {
@@ -45,15 +50,15 @@ function route() {
         settings
       };
       location.hash = 'report/' + report.id;
-    }, refreshDraft);
+    }, refreshDraft,siteKey);
     refreshDraft = null;
   } else if (page === 'library') {
     current = null;
     library();
-  } else if (page === 'demo' || page === 'report') {
-    const base = page === 'demo' ? 'demo' : 'report/' + id;
-    if (page === 'demo' && (!current || previous.split('/')[0] !== 'demo')) {
-      const report = sample();
+  } else if (isExample || page === 'report') {
+    const base = isExample ? page : 'report/' + id;
+    if (isExample && (!current || previous.split('/')[0] !== page)) {
+      const report = page==='archive'?archive():sample();
       report.id = 'sample-' + crypto.randomUUID();
       current = {
         report,
@@ -79,7 +84,7 @@ function route() {
       if (location.hash === dest) route();
       else location.hash = dest;
     }, r => {
-      refreshDraft = r;
+      refreshDraft = {...r,userEvidence:current.settings.userEvidence,decisionLimits:{budget:current.settings.budget,limits:current.settings.limits}};
       location.hash = 'new';
     });
   } else {
@@ -95,7 +100,7 @@ function route() {
         block: 'center'
       });
     }
-  } else if (previous && (page === 'report' || page === 'demo') && previous.split('/')[0] === page) {
+  } else if (previous && (page === 'report' || isExample) && previous.split('/')[0] === page) {
     main.querySelector('.tabs [aria-current=page]')?.focus({
       preventScroll: true
     });
@@ -107,6 +112,16 @@ document.querySelector('.skip').onclick = e => {
   main.focus();
 };
 async function start() {
+  if(location.protocol==='https:'&&!document.querySelector('meta[name="df-private"]')){
+    try{
+      const status=await (await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3000)})).json();
+      if(status.liveResearch===true&&status.siteKey){
+        siteKey=status.siteKey;
+        main.querySelector('.intro').textContent='Research two options online while daily space lasts, or compare your own notes. Sources may be incomplete or out of date.';
+        home=main.innerHTML;
+      }
+    }catch{}
+  }
   if (document.querySelector('meta[name="df-private"]')?.content === 'recovered') {
     try {
       const response = await fetch('/api/recovered', {cache:'no-store'});

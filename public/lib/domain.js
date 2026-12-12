@@ -4,7 +4,7 @@ export const profiles = {
   transport: ['monthly', 'upfront', 'commute', 'trip'],
   phone: ['price','display','playback','streamed','grams','capacity','camera'],
   tablet: ['price','display','grams','capacity','web'],
-  laptop: ['price','display','weight','ram','ssd'],
+  laptop: ['price','display','weight','ram','ssd','web','video'],
   headphones: ['price','listening','grams'],
   television: ['price','display','refresh'],
   wearable: ['price','runtime','grams'],
@@ -44,8 +44,8 @@ export const metrics = {
   area: metric('Floor area', 'sq ft', 1, 'Interior living area'),
   lease: metric('Lease length', 'months', 0, 'Lease term'),
   term: metric('Commitment', 'months', -1, 'Minimum contract term'),
-  web: metric('Wireless web battery', 'hours', 1, 'Manufacturer maximum, wireless web test'),
-  video: metric('Streaming battery', 'hours', 1, 'Manufacturer maximum, video streaming test'),
+  web: metric('Wireless web battery', 'hours', 1, 'Manufacturer maximum, wireless web test; compare only equivalent conditions'),
+  video: metric('Streaming battery', 'hours', 1, 'Manufacturer maximum, video streaming test; compare only equivalent conditions'),
   weight: metric('Weight', 'kg', -1, 'Device alone'),
   thunderbolt: metric('Thunderbolt 4 ports', 'ports', 1, 'Built-in Thunderbolt 4 ports only'),
   ssd: metric('Standard SSD', 'GB', 1, 'Base storage only, excludes optional upgrades')
@@ -59,15 +59,16 @@ const productTypes = [
   ['headphones', /\b(?:airpods|earbuds?|headphones?|headsets?|wh-1000xm\w*|wf-1000xm\w*|galaxy buds|pixel buds|quietcomfort)\b/i],
   ['wearable', /\b(?:apple watch|pixel watch|galaxy watch|smartwatch|fitbit|garmin)\b/i],
   ['tablet', /\b(?:ipad|tablets?|galaxy tab|pixel tablet|surface pro|kindle fire)\b/i],
-  ['laptop', /\b(?:macbook|laptops?|thinkpad|chromebook|surface laptop|galaxy book|zenbook|vivobook|ideapad|inspiron|dell xps|rog zephyrus|hp spectre)\b/i],
+  ['laptop', /\b(?:macbook|laptops?|thinkpad|chromebook|surface laptop|galaxy book|zenbook|vivobook|ideapad|inspiron|dell xps|latitude|elitebook|probook|rog zephyrus|hp spectre|acer aspire)\b/i],
   ['phone', /\b(?:iphone|phones?|smartphones?|pixel(?:\s+\d+[a-z]?)?|galaxy\s+(?:[sazmf]\s?\d+|z\s+(?:flip|fold)\s?\d*|note)|oneplus|xperia|redmi|moto g)\b/i],
   ['television', /\b(?:televisions?|tvs?|smart tv|monitor|bravia|ultragear)\b/i]
 ];
-function typeFor(name) {
+export function typeFor(name) {
+  if(/\b(?:phone plan|mobile plan|internet plan|streaming subscription|mobile subscription)\b/i.test(name))return 'service';
   for (const [type, pattern] of productTypes) if (pattern.test(name)) return type;
   if (/apartment|studio|housing|dorm|renting|on.campus|residence hall/i.test(name)) return 'housing';
-  if (/\b(uber|lyft|bus|ride|car|transit|train|biking)\b/i.test(name)) return 'transport';
-  if (/subscription|plan\b|membership|service/i.test(name)) return 'service';
+  if (/\b(uber|lyft|bus|rideshare|ride|taxi|car|vehicle|driving|transit|train|biking|cycling|walking)\b/i.test(name)) return 'transport';
+  if (/subscription|plan\b|membership|service|netflix|spotify|hulu|disney\+|apple music|youtube premium|internet provider/i.test(name)) return 'service';
   return 'general';
 }
 export function profileFor(names) {
@@ -77,15 +78,20 @@ export function profileFor(names) {
   const known = [...new Set(types.filter(t => t !== 'general'))];
   return known.length===1 && ['housing','transport','service'].includes(known[0]) ? known[0] : 'general';
 }
+export function profileForContext(names, context = '') {
+  const detected=profileFor(names);
+  if(detected!=='general'||names.some(n=>typeFor(n)!=='general'))return detected;
+  return typeFor(context);
+}
 export function criteriaFor(profile, names) {
   const keys=profiles[profile];
   if(profile!=='laptop' || !names.length || !names.every(name=>/\bMacBook\b/i.test(name))) return keys;
-  const batteryTests=['web','video'];
   const baseM4=names.every(name=>/\bM4\b/i.test(name) && !/\bM4\s+(?:Pro|Max)\b/i.test(name));
-  return [...keys,...batteryTests,...(baseM4?['thunderbolt']:[])];
+  return [...keys,...(baseM4?['thunderbolt']:[])];
 }
 export function resolveProfile(names, hint) {
   const type = profileFor(names);
+  if(new Set(names.map(typeFor).filter(t=>t!=='general')).size>1)return type;
   return type !== 'general' || !Object.hasOwn(profileLabels,hint) ? type : hint;
 }
 export function iPhoneModelsIn(text) {

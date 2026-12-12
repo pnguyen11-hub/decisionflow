@@ -74,12 +74,12 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     if(checkpoint?.sources?.some(s=>!Array.isArray(s.scopeSections)))checkpoint=null;
     const entries = new Map();
     const jobs=[],retainedHits=[];
-    for (const job of cacheCandidates(options,profile)) {
+    for (const job of cacheCandidates(options,profile,plan)) {
       const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       let hit=(await cache({op:'get',key:k})).value;
       if(!hit && job.query!==job.query.toLowerCase())
         hit=(await cache({op:'get',key:await digest(['basic-full-v2',job.query,job.domains])})).value;
-      if(!hit) continue;
+      if(!hit||entries.has(job.query)) continue;
       if(checkpoint){retainedHits.push({option:job.option,results:hit.results,retrieved:hit.retrieved});continue;}
       jobs.push({...job,originalStage:job.stage,stage:'cached evidence'});
       entries.set(job.query,{k,hit});
@@ -95,13 +95,13 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     const known=[],cachedHits=[];
     for(const job of jobs){
       const hit=entries.get(job.query).hit;
-      if(hit){collect(hit.results,job.option,hit.retrieved,known,options);cachedHits.push({results:hit.results,retrieved:hit.retrieved});}
+      if(hit){collect(hit.results,job.option,hit.retrieved,known,options,{profile});cachedHits.push({results:hit.results,retrieved:hit.retrieved});}
     }
     if(!cacheOnly&&cachedHits.length&&reuseCachedExtracts)
       await reuseCachedExtracts({hits:cachedHits,options,sources:known,cache});
     // The free-credit gate should not block a comparison already answered by
     // cached search AND extract content.
-    const count=jobs.filter(job=>!entries.get(job.query).hit&&!alreadyCovered(job,known,profile)).length;
+    const count=jobs.filter(job=>!entries.get(job.query).hit&&!alreadyCovered(job,known,profile,options,{purchaseCondition:job.purchaseCondition,purchaseTarget:job.purchaseTarget})).length;
     const ceiling=cacheOnly?0:Math.min(8,plan.length);
     let approved=count?Math.min(ceiling,count+(allowExtract?1:0)):0, attempts=0;
     let start=approved?await post('reserve',{phase:'start',count:approved}):null;

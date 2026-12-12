@@ -23,3 +23,10 @@ new_sqlite_classes = ["ResearchUsage"]
 
 [build]
 command = "node scripts/prepare-assets.js"
+
+# Safe release defaults. Live activation requires a separately approved version.
+[vars]
+PUBLIC_ORIGIN = "https://decisionflow.pnguyen11.workers.dev"
+PUBLIC_RESEARCH = "off"
+WORKERS_PLAN = "free"
+TAVILY_PAYGO = "disabled"

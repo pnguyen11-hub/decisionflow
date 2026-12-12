@@ -21,6 +21,7 @@ class PrivateHTTP(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.server = SimpleNamespace(
+            diagnostics=False,
             host_header="127.0.0.1:4173",
             session="qa-session",
             start_token="qa-start",

@@ -1,5 +1,5 @@
-import { replayFindings, observations } from '../public/lib/observations.js';
-import { benchmarkPairs } from './benchmarks.js';
+import { replayFindings } from '../public/lib/observations.js';
+import { benchmarkPairs, benchmarkCandidates, checkedBenchmarkGroups } from './benchmarks.js';
 import { validateClaim } from '../public/lib/evidence.js';
 import { stagedAnalysis } from './staged-analysis.js';
 export { model, checkAnalysis } from './staged-analysis.js';
@@ -29,16 +29,9 @@ export function validateAnalysis(data, sources, keys) {
   const pairedTests = benchmarkPairs(data?.tests, sources);
   return { facts, findings, highlights, pairedTests };
 }
-// Pair only named, measured tests that retain the same recorded method. The
-// existing pair validator checks the full original statement again.
-function observedTests(sources) {
-  return sources.filter(s=>s.category==='Independent review').flatMap(s=>observations(s).flatMap(quote=>{
-    const result=quote.match(/\b(?:measured|recorded|scored)\s+(\d+(?:\.\d+)?)\s+(hours|minutes|points|fps|ms)\s+(?:in|on|during)\s+([^.;,]{4,80}?)(?=\s+(?:at|with|under|using)\b|[.!]?$)/i);
-    if(!result) return [];
-    return [{sourceId:s.id,optionId:s.optionId,quote,value:Number(result[1]),unit:result[2].toLowerCase(),test:result[3].trim()}];
-  }));
-}
 export async function analyze(sources,options,profile,ai,cache,warnings,settings={}) {
-  const analysis=await stagedAnalysis(sources,options,profile,ai,cache,warnings,settings);
-  return {...analysis,findings:replayFindings(sources),pairedTests:benchmarkPairs(observedTests(sources),sources)};
+  const benchmarkObservations=benchmarkCandidates(sources);
+  const pairedTests=checkedBenchmarkGroups(sources,benchmarkObservations);
+  const analysis=await stagedAnalysis(sources,options,profile,ai,cache,warnings,{...settings,pairedTests});
+  return {...analysis,findings:replayFindings(sources),pairedTests,benchmarkObservations};
 }

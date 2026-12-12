@@ -20,9 +20,9 @@ test('stages support three housing options and independently retry selection',as
     if(detail.optionId) {
       const i=options.findIndex(o=>o.id===detail.optionId);
       const ps=passages.filter(p=>p.optionId===detail.optionId);
-      return {response:{facts:[{key:'rent',value:1200+200*i,evidenceId:ps.find(x=>x.quote.startsWith('Monthly rent')).id},
-        {key:'area',value:550+100*i,evidenceId:ps.find(x=>x.quote.startsWith('Floor area')).id},
-        {key:'lease',value:12,evidenceId:ps.find(x=>x.quote.startsWith('Lease term')).id}],unknowns:['commute','deposit']}};
+      return {response:{facts:[{key:'rent',evidenceId:ps.find(x=>x.quote.startsWith('Monthly rent')).id},
+        {key:'area',evidenceId:ps.find(x=>x.quote.startsWith('Floor area')).id},
+        {key:'lease',evidenceId:ps.find(x=>x.quote.startsWith('Lease term')).id}],unknowns:['commute','deposit']}};
     }
     return fail?{response:'{   ',choices:[{finish_reason:'length'}]}:{response:{first:'area',second:'basics',third:'rent'}};
   }};

@@ -1,6 +1,6 @@
 import { recheckLegacy } from './local-report.js';
 import {profiles, criteriaFor} from './domain.js';
-import {defaultSettings} from './scoring.js';
+import {restoreSettings} from './scoring.js';
 
 const prefix = 'df-report-v1:';
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -16,7 +16,9 @@ export function validReport(r) {
   if(!r.sources.every(s=>s && ids.has(s.optionId) && /^[su][1-9]\d*$/.test(s.id) &&
       [s.title,s.excerpt,s.category].every(v=>typeof v==='string')))return false;
   const keys=criteriaFor(r.profile,r.options.map(o=>o.name));
-  return Object.keys(r.rows).length===keys.length && keys.every(k=>r.options.every(o=>{
+  const actual=Object.keys(r.rows);
+  const legacyLaptop=r.profile==='laptop'&&actual.length===5&&['price','display','weight','ram','ssd'].every(k=>actual.includes(k));
+  return (legacyLaptop||actual.length===keys.length&&keys.every(k=>actual.includes(k))) && actual.every(k=>r.options.every(o=>{
     const cell=r.rows[k]?.[o.id];
     return cell && (cell.value===null || Number.isFinite(cell.value)) && Array.isArray(cell.claims) &&
       cell.claims.every(c=>r.sources.some(src=>src.id===c.sourceId&&src.optionId===o.id));
@@ -31,11 +33,7 @@ export function saved(store = localStorage) {
       const x = JSON.parse(store.getItem(key));
       if (!validReport(x.report) || !object(x.settings)) continue;
       x.report=recheckLegacy(x.report);
-      const defaults=defaultSettings(x.report);
-      const settings={...defaults,...x.settings};
-      for(const k of ['weights','ratings','checks','assumedPrices','adjustments','extraMonthly','extraUpfront','comparable']){
-        if(!object(settings[k]))settings[k]=defaults[k];
-      }
+      const settings=restoreSettings(x.report,x.settings);
       items.push({...x,settings});
     } catch {}
   }

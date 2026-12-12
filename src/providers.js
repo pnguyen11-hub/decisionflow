@@ -8,6 +8,10 @@ export class ResearchError extends Error {
 export function beforeDispatchFailure(error) {
   return ['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ENETUNREACH','EHOSTUNREACH'].includes(error?.cause?.code || error?.code);
 }
+export function uncertainSearchTimeout(error) {
+  const code=error?.cause?.code||error?.code;
+  return !beforeDispatchFailure(error)&&(error?.name==='TimeoutError'||['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(code));
+}
 export async function tavily(job, env) {
   let response;
   try {
@@ -31,7 +35,7 @@ export async function tavily(job, env) {
       })
     });
   } catch (e) {
-    throw Object.assign(new ResearchError('The search service could not be reached.', 502),{rejectedBeforeSearch:beforeDispatchFailure(e),notDispatched:beforeDispatchFailure(e)});
+    throw Object.assign(new ResearchError('The search service could not be reached.', 502),{rejectedBeforeSearch:beforeDispatchFailure(e),notDispatched:beforeDispatchFailure(e),searchTimeout:uncertainSearchTimeout(e)});
   }
   if (!response.ok) {
     const limited = [402, 429, 432, 433].includes(response.status);

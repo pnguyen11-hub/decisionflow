@@ -65,3 +65,22 @@ export function sample() {
     requirements: ''
   };
 }
+
+// Only short public measurements from the saved December 11 evidence.
+export function archive(){
+  const date='2026-12-11T20:58:07.523Z';
+  const options=['iPhone 15 Pro','iPhone 17 Pro Max'].map((name,i)=>({name,id:'o'+(i+1),url:''}));
+  const sources=options.map((o,i)=>({
+    id:'s'+(i+1),optionId:o.id,model:o.name,title:o.name+' · Tech Specs',
+    category:'Official',retrieved:date,published:null,
+    url:'https://support.apple.com/'+['en-us/111829','es-us/125091'][i],
+    excerpt:[
+      'Weight: 6.60 ounces (187 grams)\nVideo playback: Up to 23 hours\nVideo playback (streamed): Up to 20 hours',
+      'Weight: 8.22 ounces (233 grams)\nVideo playback: Up to 39 hours\nVideo playback (streamed): Up to 35 hours'
+    ][i]
+  }));
+  return {version:1,id:'archive-phone',mode:'demo',archived:true,date,options,sources,
+    title:options.map(o=>o.name).join(' vs '),profile:'phone',context:'Battery life and portability',
+    rows:evaluate(options,'phone',sources,date),highStakes:false,requirements:'',highlights:[],
+    warnings:['Selected U.S. manufacturer ratings from saved pages. Actual daily battery life varies. Use What-if for your own prices.']};
+}

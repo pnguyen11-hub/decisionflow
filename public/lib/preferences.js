@@ -1,56 +1,43 @@
-import { metrics } from './domain.js';
+import { relevantBenchmarkGroups } from './performance.js';
+import {metrics} from './domain.js';
+import {suggestedCriteria,matchingBasis,criterionGroup} from './criteria.js';
+import { meaningfulDifference } from './insights.js';
 export const valuePriority = (s) =>
-  /\b(?:price.to.performance|value for money|bang for (?:my |the )?buck|affordable|low(?:er)? cost|budget.friendly|best value|cost.effective)\b/i.test(
+  /\b(?:price(?:.to.)?[- /]?performance|value for money|bang for (?:my |the )?buck|affordable|low(?:er)? cost|budget.friendly|best value|cost.effective)\b/i.test(
     s || ''
   );
-const priorities = [
-  [/\b(?:everyday|daily use|personal use)\b/i, ['playback', 'listening', 'runtime', 'monthly', 'commute']],
-  [/\b(?:carry|portable|portability|lightweight)\b/i, ['grams', 'weight']],
-  [/\bbattery\b/i, ['playback', 'web', 'listening', 'runtime']],
-  [/\b(?:long commute|short commute|travel time)\b/i, ['commute']],
-  [/\b(?:space|spacious|room to work)\b/i, ['area']],
-  [/\b(?:storage|large files)\b/i, ['capacity', 'ssd']]
-];
 export function initialWeights(report, priceKey) {
-  const weights = {};
-  const context = report.context || '';
-  for (const k of Object.keys(report.rows)) {
-    weights[k] = metrics[k].direction ? 3 : 0;
-    if (!weights[k]) continue;
-    if (
-      priorities.some(([pattern, keys]) => pattern.test(context) && keys.includes(k)) ||
-      context.toLowerCase().includes(metrics[k].label.toLowerCase())
-    )
-      weights[k] = 5;
-    if (k === priceKey && valuePriority(context)) weights[k] = 5;
-  }
-  return weights;
+  return suggestedCriteria({...report,profile:report.profile||'general',options:report.options||[]}).weights;
 }
 export function practicalValue(r, s, costKey, valueFor) {
   if (r.options.length !== 2 || r.highStakes) return null;
   const options = r.options;
   const amount = (o) => valueFor(r, s, costKey, o.id);
   const havePrices = options.every((o) => amount(o) !== null);
-  const comparablePrices = s.comparable[costKey] || r.mode === 'demo';
+  const comparablePrices = costKey==='total'?Boolean(s.compareTotals):matchingBasis(r,s,costKey);
   const relevant = Object.keys(r.rows)
     .filter(
       (k) =>
-        k !== costKey &&
+        k !== costKey && criterionGroup(k,s)!=='cost' &&
+        !(r.profile==='laptop'&&['ram','ssd'].includes(k)&&options.some(o=>r.rows.price?.[o.id]?.purchaseConfiguration)) &&
         s.weights[k] > 0 &&
         metrics[k].direction &&
-        (!['commute', 'trip', 'time', 'ssd'].includes(k) || s.comparable[k] || r.mode === 'demo') &&
+        matchingBasis(r,s,k) &&
         options.every((o) => Number.isFinite(r.rows[k][o.id].value)) &&
-        r.rows[k][options[0].id].value !== r.rows[k][options[1].id].value
+        meaningfulDifference(k,options.map(o=>r.rows[k][o.id].value))
     )
     .sort((a, b) => s.weights[b] - s.weights[a]);
   const names = options.map((o) => o.name);
-  const assumed = options.some((o) => Number.isFinite(s.assumedPrices?.[o.id]) || s.adjustments?.[o.id]);
+  const assumed = costKey==='total'||options.some((o) => Number.isFinite(s.assumedPrices?.[o.id]) || s.adjustments?.[o.id]);
   let text;
+  const costHelp=costKey==='rent'?'Check a dated rent quote for the same room type, occupancy and lease dates.':
+    costKey==='total'?'Enter the missing upfront and recurring costs in What-if analysis. Include the trip count and fare when relevant.':
+    costKey==='monthly'?'Confirm the service period, fees and terms for both options.':null;
   if (!havePrices)
     text =
-      'A price premium cannot be checked yet. Enter prices for equivalent configurations in What-if analysis.';
+      costHelp||'A price premium cannot be checked yet. Enter prices for equivalent configurations in What-if analysis.';
   else if (!comparablePrices)
-    text = 'Confirm the same configuration, condition and price basis in What-if analysis to compare value.';
+    text = costHelp||'Confirm the same configuration, condition and price basis in What-if analysis to compare value.';
   else {
     const cheap = amount(options[0]) <= amount(options[1]) ? 0 : 1,
       high = 1 - cheap;
@@ -62,7 +49,7 @@ export function practicalValue(r, s, costKey, valueFor) {
           ' costs $' +
           diff.toLocaleString('en-US') +
           ' more' +
-          (['monthly', 'rent'].includes(costKey) ? ' per month' : '') +
+          (['monthly', 'rent'].includes(costKey) ? ' per month' : costKey==='total'?' over '+s.months+' months':'') +
           '.'
         : 'both options cost the same.');
   }
@@ -93,6 +80,8 @@ export function practicalValue(r, s, costKey, valueFor) {
       '.';
     if (['playback', 'streamed', 'web', 'video', 'runtime', 'listening'].includes(k))
       text += ' These are manufacturer ratings. Your daily use can differ.';
+    if(!havePrices||!comparablePrices)
+      text+=' If both meet your limits at the same cost, favor '+names[better]+' for this priority. If it costs more, compare the extra cost in What-if before deciding.';
     if (havePrices && comparablePrices && amount(options[better]) > amount(options[1 - better]))
       text +=
         ' The premium buys an advantage on this measure. Its value depends on how much that difference matters to you.';
@@ -100,5 +89,19 @@ export function practicalValue(r, s, costKey, valueFor) {
       text += ' The lower-priced option also leads on this measure.';
     refs.push(...cells.flatMap((c) => c.claims.map((x) => x.sourceId)));
   } else text += ' The shared evidence does not establish a performance advantage.';
+  if(r.insightInterests?.review||/\b(?:price(?:.to.)?[- /]?performance|processor|CPU|benchmark)\b/i.test(r.context||'')){
+    const focus=r.insightInterests?.performanceFocus||'daily';
+    const group=relevantBenchmarkGroups(r,{performanceFocus:focus})[0];
+    if(group){
+      text+=' '+group[0].test+': '+options.map(o=>{const m=group.find(m=>m.optionId===o.id);return o.name+' '+m.value+' '+m.unit;}).join(' vs ')+'. This measures only the stated test.';
+      refs.push(...group.map(m=>m.sourceId));
+      if(['points','fps'].includes(group[0].unit)&&havePrices&&comparablePrices&&options.every(o=>amount(o)>0)){
+        const ratios=options.map(o=>({name:o.name,ratio:group.find(m=>m.optionId===o.id).value/amount(o)}));
+        text+=' '+(assumed?'At your assumed prices':'At the cited prices')+', '+group[0].unit+' per dollar: '+ratios.map(x=>x.name+' '+x.ratio.toFixed(2)).join(' vs ')+'.';
+        if(meaningfulDifference('performance',ratios.map(x=>x.ratio)))text+=' '+[...ratios].sort((a,b)=>b.ratio-a.ratio)[0].name+' provides more measured performance per dollar in this test.';
+        text+=' This is value for this specific test, not overall performance.';
+      }
+    }else text+=' Comparable '+(focus==='daily'?'everyday use':focus)+' testing is still missing; specifications alone do not establish performance for that workload.';
+  }
   return { text, refs: [...new Set(refs)] };
 }

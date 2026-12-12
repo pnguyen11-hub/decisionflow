@@ -1,4 +1,20 @@
-# Development review
+# DecisionFlow release checks
+
+Use only the decisionflow Worker and pnguyen11-hub/decisionflow repository.
+
+1. Verify Cloudflare Settings → Build points to this repository and main. Check non-production builds are disabled before pushing development/decisionflow-v1. The asset script rejects a non-main Workers CI build as a second check.
+2. Run npm test, npm run build and npx wrangler deploy --dry-run. Inspect the Git diff and all outgoing commits. Never commit keys, local databases, raw research logs or test reports.
+3. Check deployed bindings by name. Keep AI and the shared SQLite Durable Object RESEARCH_USAGE (ResearchUsage, migration v1-research-usage). Preserve the existing ledger. No D1 database is needed.
+4. Record the current production version. Get approval before merging or publishing. A main push may publish automatically. Ship with PUBLIC_RESEARCH off and verify /api/health reports liveResearch false. Check manual and saved reports.
+5. For a separate approved activation, use the managed DecisionFlow widget restricted to decisionflow.pnguyen11.workers.dev. Set TURNSTILE_SITE_KEY and encrypted TURNSTILE_SECRET. Preserve the encrypted TAVILY_API_KEY. Confirm PUBLIC_ORIGIN matches the HTTPS origin. Recheck Workers Free and Tavily Free with overages and auto-upgrade off. Record FREE_PLANS_CHECKED_AT as the actual UTC verification time. Confirmation expires after seven days. Set PUBLIC_RESEARCH on only with approval. Keep secrets out of Git, build logs and chat.
+6. Check health and the real Turnstile flow. Run one live comparison only if authorized. Check sources, quota records and the manual fallback. Health indicates configuration only.
+7. For shutdown, return PUBLIC_RESEARCH to off in an approved release. Restore a known safe demo version if needed. Preserve SQLite state and do not undo migrations. Keep main aligned with the approved release.
+
+Offline coverage includes simulated provider failures, concurrent starts, blocked direct requests, private allowance checks, saved evidence and manual fallback. These checks do not establish production connectivity or free-plan CPU headroom.
+
+## Historical test notes
+
+These results describe earlier builds. Use the checks above for release.
 
 ## Research engine verification
 

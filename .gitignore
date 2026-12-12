@@ -6,3 +6,11 @@ node_modules/
 .wrangler/
 public/vendor/
 __pycache__/
+*.sqlite*
+*.db
+*.log
+*.pem
+*.key
+.DS_Store
+recovered-research/
+outputs/

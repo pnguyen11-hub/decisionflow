@@ -1,3 +1,4 @@
+import {hardwareField,exactMass} from './hardware.js';
 const clean = (text) =>
   text
     .replace(/[*#_|]/g, ' ')
@@ -62,6 +63,11 @@ export function fieldValue(key, quote, official, strict, proposed = false) {
   const line = clean(quote);
   if (quote.includes('|') && quote.split('|').filter((x) => x.trim()).length > 2) return null;
   if (unsafe.test(line) || /(\d)\s*[–—-]\s*\d/.test(line)) return null;
+  const exact=hardwareField(key,quote)??exactMass(quote,key);
+  if(exact!==null)return exact;
+  // Do not fall back to a permissive weight regex for a contradictory
+  // explicit dual-unit statement.
+  if(['grams','weight'].includes(key)&&/\d+\s*(?:kg|g|lbs?|pounds?|ounces?|oz)\s*\(/i.test(line))return null;
   const base = strict(key, line);
   if (base !== null) return base;
   if (key === 'capacity' && official && /^(?:capacity|storage options)\b/i.test(line)) {
@@ -86,13 +92,37 @@ export function fieldValue(key, quote, official, strict, proposed = false) {
   }
   if (key === 'display') {
     const m = line.match(
-      /^(\d+(?:\.\d+)?)[- ]inch\s+\(diagonal\)\s+(?:all.screen\s+)?(?:OLED|LCD|LED|Super Retina XDR)\s+display\b/i
+      /^(\d+(?:\.\d+)?)[- ]inch\s+\(diagonal\)\s+(?:all.screen\s+)?(?:OLED|LCD|LED(?:-backlit)?|Super Retina XDR)\s+display\b/i
     );
     if (m) return Number(m[1]);
   }
   if (key === 'camera') {
     const m = line.match(/^(\d+)\s*MP (?:Fusion )?Main(?: camera)?\s*:\s*\d+(?:\.\d+)?\s*mm\b/i);
     if (m) return Number(m[1]);
+  }
+  // Convert explicitly labeled measurements across categories. Preserve
+  // the original citation and never infer currencies, test methods or periods.
+  if(key==='area'){
+    const m=line.match(/^(?:floor area|interior area|living area|floor space)\s*:?\s*(\d+(?:\.\d+)?)\s*(?:m2|m²|sq\.?\s*m|square met(?:er|re)s)\.?$/i);
+    if(m)return Number((Number(m[1])*10.7639104167).toFixed(1));
+  }
+  if(['term','lease'].includes(key)){
+    const m=line.match(key==='term'?/^(?:minimum (?:term|commitment)|contract term)\s*:?\s*(\d+(?:\.\d+)?)\s*years?\.?$/i:/^lease (?:length|term)\s*:?\s*(\d+(?:\.\d+)?)\s*years?\.?$/i);
+    if(m)return Number(m[1])*12;
+  }
+  if(key==='commute'){
+    const m=line.match(/^one[- ]way commute\s*:?\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?:\s+(\d+)\s*(?:minutes?|mins?|m))?\.?$/i);
+    if(m&&(!m[2]||Number(m[2])<60))return Number(m[1])*60+Number(m[2]||0);
+  }
+  if(key==='time'){
+    const m=line.match(/^time required\s*:?\s*(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\.?$/i);
+    if(m)return Number((Number(m[1])/60).toFixed(3));
+  }
+  if(['web','video'].includes(key)&&official){
+    const method=key==='web'?'(?:wireless web(?: browsing)?|Wi-Fi web browsing)':'(?:video streaming|streaming video)';
+    const m=line.match(new RegExp('^up to (\\d+(?:\\.\\d+)?)\\s*(?:hours?|hrs?|h)\\s*(?:of )?'+method+'\\.?$','i'))||
+      line.match(new RegExp('^(?:battery life \\()?'+method+'(?:\\))?(?: battery life)?\\s*:\\s*up to (\\d+(?:\\.\\d+)?)\\s*(?:hours?|hrs?|h)\\.?$','i'));
+    if(m)return Number(m[1]);
   }
   // The model may locate a sentence that a labeled-field parser cannot read.
   // Accept only an unambiguous relation and the one quantity with the right unit.

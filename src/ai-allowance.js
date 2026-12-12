@@ -34,7 +34,7 @@ function validAudit(audit,day,count){
     Number.isFinite(Date.parse(c.finished))&&dayOf(Date.parse(c.finished))===day))return null;
   return audit.calls.reduce((n,c)=>n+c.neurons,0);
 }
-function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit}){
+function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit,publicFree=false}){
   schema(sql);recover(sql,now);
   const day=dayOf(now),resetAt=new Date(dayEnd(now)).toISOString();
   sql('INSERT OR IGNORE INTO df_ai_days(day) VALUES(?)',day);
@@ -74,11 +74,11 @@ function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit}){
   const local=legacyKnown?d.legacy_neurons+sum(occupied):null;
   let reason='';
   if(!legacyKnown)reason='Current-day legacy AI usage has not been reconciled. Verify the saved receipts or wait for the daily reset.';
-  else if(!accountFresh)reason='Confirm today’s account-wide Workers AI usage in the private launcher (valid for 15 minutes).';
+  else if(!accountFresh&&!publicFree)reason='Confirm today’s account-wide Workers AI usage in the private launcher (valid for 15 minutes).';
   else if(anomaly)reason='Provider usage exceeded its reserved estimate. Live AI is paused for this UTC day.';
   // Ceil whole totals rather than undercount fractional usage. Keep the exact
   // fractional charge in the ledger for diagnostics.
-  const remaining=reason?0:Math.max(0,neuronCap-Math.ceil(local+d.account_used));
+  const remaining=reason?0:Math.max(0,neuronCap-Math.ceil(local+(d.account_used??0)));
   const calls=legacy+occupied.length;
   const allowance={
     ai:{label:'Daily AI calls (used and reserved)',limit:callCap,remaining:Math.max(0,callCap-calls),resetAt,
@@ -88,7 +88,7 @@ function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit}){
       confirmedNeurons:legacyKnown?d.legacy_neurons+sum(settled):null,
       localCharged:legacyKnown?d.legacy_neurons+sum(settled)+sum(uncertain):null,
       reservedNeurons:sum(pending),uncertainNeurons:sum(uncertain),accountUsed:d.account_used,
-      note:reason||('Account-wide reading '+d.account_used+'; local confirmed '+(d.legacy_neurons+sum(settled)).toFixed(2)+
+      note:reason||(publicFree?'Local reservations only. Workers Free enforces the account limit.':'Account-wide reading '+d.account_used+'; local confirmed '+(d.legacy_neurons+sum(settled)).toFixed(2)+
         '; held '+sum(pending)+'; dispatched/uncertain '+sum(uncertain)+'. Local and account figures may overlap.')}
   };
   return {day,resetAt,reason,allowance};

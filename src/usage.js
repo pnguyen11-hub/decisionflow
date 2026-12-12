@@ -1,3 +1,4 @@
+import {admit,enabled} from './public-access.js';
 import { cacheOperation } from './cache.js';
 import { aiOperation } from './ai-allowance.js';
 import { dailyNeuronCap } from '../public/lib/ai-budget.js';
@@ -12,7 +13,7 @@ export function limits(env) {
     month: cap('MONTHLY_SEARCH_CAP', 800),
     day: cap('DAILY_SEARCH_CAP', 24),
     window: cap('TEN_MINUTE_RUN_CAP', 3),
-    ai: cap('DAILY_AI_CAP', 4)
+    ai: cap('DAILY_AI_CAP', enabled(env)?40:4)
   };
 }
 export class ResearchUsage {
@@ -30,13 +31,16 @@ export class ResearchUsage {
       const cursor = this.sql.exec(query, ...args);
       return query.startsWith('SELECT') ? cursor.toArray() : [];
     };
+    if(route==='/public'){
+      if(!enabled(this.env)&&!msg.finish)return Response.json({ok:false},{status:503});
+      const result=this.storage.transactionSync(()=>admit(sql,Date.now(),msg));
+      return Response.json(result,{status:result.status||200});
+    }
     if(route.startsWith('/ai-')){
       let snapshot;
       try{snapshot=JSON.parse(this.env.DECISIONFLOW_AI_ACCOUNT_SNAPSHOT||'null');}catch{}
-      // Keep the existing public call cap. A deployment would need a trusted
-      // current account snapshot before enabling live AI; no config is changed.
       const result=this.storage.transactionSync(()=>aiOperation(sql,Date.now(),{
-        callCap:limits(this.env).ai,neuronCap:dailyNeuronCap,snapshot
+        callCap:limits(this.env).ai,neuronCap:dailyNeuronCap,snapshot,publicFree:enabled(this.env)
       },route.slice(4),msg));
       return Response.json(result,{status:result.ok?200:result.status||429});
     }
