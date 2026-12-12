@@ -269,7 +269,7 @@ import publicWorker from '../src/worker.js';
 const publicEnv=extra=>bindings({
  DECISIONFLOW_AI_ACCOUNT_SNAPSHOT:undefined,DECISIONFLOW_ACCESS_CODE:undefined,
  PUBLIC_ORIGIN:'https://app.example',PUBLIC_RESEARCH:'on',WORKERS_PLAN:'free',TAVILY_PAYGO:'disabled',
- FREE_PLANS_CHECKED_AT:new Date().toISOString(),TURNSTILE_SITE_KEY:'sitekey12345',TURNSTILE_SECRET:'private-test-secret',...extra
+ FREE_PLANS_CHECKED_AT:new Date().toISOString(),TURNSTILE_SITE_KEY:'0x'+'a'.repeat(22),TURNSTILE_SECRET:'private-test-secret',...extra
 });
 function publicRequest(extra={},headers={}){
  const r=request({action:'research',options:sampleOptions,requestId:crypto.randomUUID(),...extra},{
@@ -354,4 +354,14 @@ test('failed security verification leaves both public attempts and the provider 
  assert.ok(calls.every(u=>u.endsWith('/siteverify')));
  for(let i=0;i<2;i++)await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
  assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+});
+
+test('health never returns duplicate keys, secrets or malformed site keys', async()=>{
+ const req=new Request('https://app.example/api/health');
+ const key=publicEnv().TURNSTILE_SITE_KEY;
+ for(const cfg of [{TURNSTILE_SITE_KEY:key+key},{TURNSTILE_SITE_KEY:'x'.repeat(48)},{TURNSTILE_SECRET:key},{TAVILY_API_KEY:key}]){
+  const response=await publicWorker.fetch(req,publicEnv(cfg));
+  assert.deepEqual(await response.json(),{status:'ok',liveResearch:false});
+ }
+ assert.equal((await (await publicWorker.fetch(req,publicEnv())).json()).siteKey,key);
 });

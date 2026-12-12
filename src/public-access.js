@@ -4,7 +4,9 @@ export function enabled(env) {
   return env.PUBLIC_RESEARCH==='on' && age>=0 && age<7*86400000 &&
     env.WORKERS_PLAN==='free' && env.TAVILY_PAYGO==='disabled' &&
     /^https:\/\/[a-z0-9.-]+$/.test(env.PUBLIC_ORIGIN) &&
-    /^[\w-]{10,100}$/.test(env.TURNSTILE_SITE_KEY||'') &&
+    // Never publish malformed, concatenated or secret-length values.
+    /^0x[\w-]{22}$/.test(env.TURNSTILE_SITE_KEY||'') &&
+    env.TURNSTILE_SITE_KEY!==env.TURNSTILE_SECRET && env.TURNSTILE_SITE_KEY!==env.TAVILY_API_KEY &&
     !!env.TURNSTILE_SECRET && !!env.TAVILY_API_KEY && !!env.AI?.run && !!env.RESEARCH_USAGE;
 }
 export async function human(request,env) {
