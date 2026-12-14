@@ -146,6 +146,8 @@ test('housing, transport and three options use distinct criteria; old rent is wi
   assert.equal(profileFor(['bus', 'Uber']), 'transport');
 });
 test('unsafe links and duplicate or excessive options are rejected', () => {
+  assert.throws(() => validateOptions([{name:'Oak'},{name:'  '}]),/Enter a name for option B/);
+  assert.throws(() => validateOptions([{name:'A'},{name:'Elm'}]),/2 to 100 characters/);
   for (const s of ['http://a.com', 'https://127.0.0.1', 'https://[::1]/', 'https://user@abc.com', 'javascript:alert(1)',
       'https://localhost'
     ]) assert.equal(publicURL(s), '');

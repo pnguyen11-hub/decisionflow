@@ -122,7 +122,10 @@ export const highStakes = text =>
 export function validateOptions(raw) {
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 4) throw Error('Enter two to four options.');
   const options = raw.map((v, i) => {
-    if (typeof v?.name !== 'string' || v.name.trim().length < 2 || v.name.trim().length > 100 || /[\x00-\x1f<>{}\\]/
+    const label = 'option ' + String.fromCharCode(65 + i);
+    if (typeof v?.name !== 'string' || !v.name.trim()) throw Error('Enter a name for ' + label + '.');
+    if (v.name.trim().length < 2 || v.name.trim().length > 100) throw Error('Use 2 to 100 characters for ' + label + '.');
+    if (/[\x00-\x1f<>{}\\]/
       .test(v.name) || /:\/\//.test(v.name)) throw Error('Use a short option name and put links in the website field.');
     const url = v.url ? publicURL(v.url) : '';
     if (v.url && (!url || new URL(url).search || /\s/.test(v.url))) throw Error(
