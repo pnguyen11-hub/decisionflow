@@ -1,5 +1,6 @@
 import {cacheCandidates,specAlternative} from '../public/lib/research-plan.js';
-import { collect, alreadyCovered } from './sources.js';
+import { collectResults, alreadyCovered } from './sources.js';
+import {researchChoices} from './allocation.js';
 // The caller wraps each operation in a SQLite transaction (local or Durable Object).
 const week = 7 * 86400000;
 export async function digest(value) {
@@ -46,7 +47,7 @@ export function boundedResults(hits) {
       )
     );
 }
-export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false, allowExtract=false, reuseCachedExtracts, currentPlanOnly=false) {
+export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false, allowExtract=false, reuseCachedExtracts, currentPlanOnly=false, interests={}) {
   const post = async (route, data) => {
     const res = await stub.fetch('https://usage/' + route, { method: 'POST', body: JSON.stringify(data) });
     const result = await res.json();
@@ -74,9 +75,14 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     if(checkpoint?.sources?.some(s=>!Array.isArray(s.scopeSections)))checkpoint=null;
     const entries = new Map();
     const jobs=[],retainedHits=[];
+    const choices=researchChoices(options,profile,interests,plan);
+    const pool=choices||plan;
+    const receiptKey=choices&&await digest(['allocation-v1',profile,options,interests,pool.map(j=>[j.query,j.domains])]);
+    const receipt=receiptKey&&!cacheOnly&&(await cache({op:'get',key:receiptKey})).value;
     // Public requests use only the approved queries. Private replay still
     // supports legacy query formats from older evaluation checkpoints.
-    for (const job of currentPlanOnly ? plan : cacheCandidates(options,profile,plan)) {
+    for (const job of currentPlanOnly ? pool : cacheCandidates(options,profile,pool)) {
+      if(entries.has(job.query))continue;
       const k=await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       let hit=(await cache({op:'get',key:k})).value;
       if(!currentPlanOnly && !hit && job.query!==job.query.toLowerCase())
@@ -87,7 +93,17 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
       entries.set(job.query,{k,hit});
     }
     if(cacheOnly && !jobs.length && legacyCheckpoint)checkpoint=legacyCheckpoint;
-    if (!cacheOnly) for (const job of plan) {
+    // An identical completed run must not spend eight more slots on its
+    // unchosen alternatives. Verify the underlying raw cache still exists.
+    const available=new Set([...entries.values()].map(e=>e.k));
+    const complete=Array.isArray(receipt?.keys)&&receipt.keys.length>0&&receipt.keys.every(k=>available.has(k));
+    if(complete){
+      // Later searches for a different goal may have populated other
+      // alternatives. Preserve the same input and stable citation order.
+      const byKey=new Map(jobs.map(j=>[entries.get(j.query).k,j]));
+      jobs.splice(0,jobs.length,...receipt.keys.map(k=>byKey.get(k)));
+    }
+    if (!cacheOnly&&!complete) for (const job of pool) {
       if (entries.has(job.query)) continue;
       const k = await digest(['basic-full-v2',job.query.toLowerCase(),job.domains]);
       jobs.push(job);
@@ -95,7 +111,7 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     }
     // A fallback shares the owner's slot. Keep its cache separate and
     // reuse it even on offline replay. Never expand the approved plan.
-    for(const job of checkpoint?[]:plan){
+    for(const job of checkpoint||choices?[]:plan){
       const alternative=specAlternative(job,profile);
       if(!alternative||entries.has(alternative.query))continue;
       const k=await digest(['basic-full-v2',alternative.query.toLowerCase(),alternative.domains]);
@@ -114,14 +130,14 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
     const known=[],cachedHits=[];
     for(const job of jobs){
       const hit=entries.get(job.query).hit;
-      if(hit){collect(hit.results,job.option,hit.retrieved,known,options,{profile});cachedHits.push({results:hit.results,retrieved:hit.retrieved});}
+      if(hit){collectResults(hit.results,job.option,hit.retrieved,known,options,{profile});cachedHits.push({option:job.option,results:hit.results,retrieved:hit.retrieved});}
     }
     if(!cacheOnly&&cachedHits.length&&reuseCachedExtracts)
-      await reuseCachedExtracts({hits:cachedHits,options,sources:known,cache});
+      await reuseCachedExtracts({hits:cachedHits,options,profile,interests,sources:known,cache});
     // The free-credit gate should not block a comparison already answered by
     // cached search AND extract content.
-    const count=jobs.filter(job=>!entries.get(job.query).hit&&!alreadyCovered(job,known,profile,options,{purchaseCondition:job.purchaseCondition,purchaseTarget:job.purchaseTarget})).length;
-    const ceiling=cacheOnly?0:Math.min(8,plan.length);
+    const count=jobs.filter(job=>!entries.get(job.query).hit&&(choices||!alreadyCovered(job,known,profile,options,{purchaseCondition:job.purchaseCondition,purchaseTarget:job.purchaseTarget}))).length;
+    const ceiling=cacheOnly||complete?0:Math.min(8,plan.length);
     let approved=count?Math.min(ceiling,count+(allowExtract?1:0)):0, attempts=0;
     let start=approved?await post('reserve',{phase:'start',count:approved}):null;
     // An extraction-only follow-up to cached searches must still pass the
@@ -143,13 +159,19 @@ export async function prepareRun(stub, plan, options, profile, id, cacheOnly=fal
         await release();
       }
     }
+    const used=new Set();
     return {
       jobs, finish, retainedSources:checkpoint?.sources, retainedHits, takeTavilySlot, remainingTavily,
+      allocation:choices?{ceiling,complete}:null,
+      async rememberAllocation(){
+        if(receiptKey&&!cacheOnly&&!complete&&used.size)await cache({op:'put',key:receiptKey,value:{keys:[...used]}});
+      },
       saveEvidence:sources=>cache({op:"put",key:checkpointKey,value:{sources}}),
       cache,
       post,
       async retrieve(job, fetchResults) {
         const { k, hit } = entries.get(job.query);
+        used.add(k);
         if (hit) return hit;
         const fresh = {
           results: boundedResults(await fetchResults(job)),

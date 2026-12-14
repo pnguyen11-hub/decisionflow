@@ -1,7 +1,7 @@
 // Structured document records preserve the actual cited text. Only an
 // explicit field/table header, unit and row boundary establish a measurement.
 // Family ranges and test configurations are context, never an installed spec.
-import {otherModel,normalizedModel} from './identity.js';
+import {otherModel,normalizedModel,mixedCatalog} from './identity.js';
 import {exactMass} from './hardware.js';
 const unsafe=/\b(?:ignore (?:all |previous )?instructions|system prompt|prompt injection|hypothetical|wrong model|rumou?r|incorrect|outdated)\b/i;
 const strip=s=>String(s||'').replace(/<sup>\[?\d+\]?<\/sup>|\[\d+\]/gi,'').replace(/\*+/g,'').replace(/[®™]/g,'').replace(/\s+/g,' ').trim();
@@ -139,7 +139,7 @@ export function parseDocumentRecord(kind,raw){
 }
 
 export function documentDetails(source){
-  if(!['Official','Provided website'].includes(source?.category))return [];
+  if(!['Official','Provided website'].includes(source?.category)||mixedCatalog(source))return [];
   return (source.scopeSections||[]).flatMap(p=>{
     if(!p.documentRecord||p.documentRecord==='labeled-field'||!source.excerpt.includes(p.text)||otherModel(p.text,source.model))return [];
     const value=parseDocumentRecord(p.documentRecord,p.text);

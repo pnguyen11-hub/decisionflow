@@ -17,7 +17,7 @@ main nav a:first-child { background:var(--primary); color:var(--on-primary); bor
 main nav a:hover { outline:3px solid var(--blue); outline-offset:4px }
 main nav span { position:absolute; top:12%; right:8%; font-size:1.8rem }
 main nav h2 { font-size:clamp(1.5rem,3vw,3.6rem); margin:16px 0 8px }
-main nav p { font-size:clamp(1rem,1.4vw,1.6rem) }
+main nav p { font-size:clamp(1rem,1.4vw,1.6rem); line-height:1.4; max-width:29ch }
 #takeaways .button { margin-top:4vh }
 @media(max-width:800px) {
   #start { grid-template-columns:1fr; gap:28px }

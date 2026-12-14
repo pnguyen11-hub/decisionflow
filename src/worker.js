@@ -1,6 +1,6 @@
 import {enabled,human,visitor} from './public-access.js';
 import {freeSearchBudget} from './tavily-budget.js';
-import {purchaseConditions,purchaseProfiles,performanceFocuses,focusFor,purchaseTarget} from '../public/lib/research-plan.js';
+import {purchaseConditions,purchaseProfiles,performanceFocuses,focusFor,purchaseTarget,researchTopics} from '../public/lib/research-plan.js';
 import {checkAnalysis,model as analysisModel} from './analysis.js';
 import {maxRequestBytes} from '../public/lib/ai-budget.js';
 import { prepareRun } from './cache.js';
@@ -113,6 +113,9 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
         interests.performanceFocus=focusFor(profile,performanceFocuses.includes(body.interests?.performanceFocus)?body.interests.performanceFocus:'daily');
         const allowed=criteriaFor(profile,options.map(o=>o.name));
         interests.priorityKeys=allowed.filter(k=>Array.isArray(body.interests?.priorityKeys)&&body.interests.priorityKeys.includes(k));
+        const topics=researchTopics(body.interests?.topics);
+        if(topics.length)interests.topics=topics;
+        if(interests.price&&body.interests?.essentialPrice===true)interests.essentialPrice=true;
       } catch (e) {
         return json({
           error: e instanceof Error ? e.message : 'Check your options.'
@@ -125,7 +128,7 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
           const blocked=await publicRun.begin(stub,requestId);
           if(blocked)return blocked;
         }
-        run = await prepareRun(stub, planFor(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts, !!publicRun);
+        run = await prepareRun(stub, planFor(options,profile,interests), options, profile, requestId, cacheOnly, !!extractProvider, reuseExtracts, !!publicRun, interests);
       } catch(e) {
         if(publicRun)return publicRun.fail('storage',503);
         return json({error:e.status ? e.message : 'The research allowance could not be checked.', allowance:e.allowance, blockedBy:e.blockedBy}, e.status || 503);
@@ -140,7 +143,8 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
           return result;
         } catch(e) {
           if (charge && !e.notDispatched) contacted = true;
-          if (charge && e.rejectedBeforeSearch) await run.post('refund', {charged:charge.charged});
+          if (charge && e.providerCredits>1) await run.post('excess',{charged:charge.charged,credits:e.providerCredits});
+          else if (charge && e.rejectedBeforeSearch) await run.post('refund', {charged:charge.charged});
           if (e.status && !(e instanceof ResearchError)) throw Object.assign(new ResearchError(e.message,e.status),{allowance:e.allowance});
           throw e;
         }
@@ -197,7 +201,8 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
         // Cached evidence retry reserves analysis stages only, and only
         // when a stage is actually missing from its saved checkpoint.
         await ensureReservation(false);
-        const key=detail.stage==='Fact extraction'?'fact:'+detail.optionId:detail.stage==='Insight selection'?'insights':'';
+        const key=detail.stage==='Fact extraction'?'fact:'+(detail.slot||detail.optionId):
+          ['Insight selection','Grounded interpretation'].includes(detail.stage)?'insights':'';
         return runAI(model,input,record,key);
       }};
       async function ensureReady() {
@@ -292,7 +297,7 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
                 if(find) {Object.assign(find,entry);recordStages?.(stages);}
                 else append({...entry,tavilyCredits:0,workersAICalls:0});
               },
-              plan:run.jobs, ai:offline?null:ai,
+              plan:run.jobs,allocation:run.allocation,rememberAllocation:run.rememberAllocation,ai:offline?null:ai,
               extract:cacheOnly||!extractProvider?null:fetchExtract, remainingTavily:run.remainingTavily,
               cache: run.cache,
               search: async job => { const result=await run.retrieve(job,fetchEvidence); if(job.stage==='cached evidence') stages.push({stage:job.stage,optionId:job.option.id,tavilyCredits:0}); return result; },

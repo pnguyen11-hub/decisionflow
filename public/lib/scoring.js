@@ -1,9 +1,11 @@
 import {retailOffer} from './offers.js';
-import {validateClaim} from './evidence.js';
+import {validateClaim,freshPriceClaim} from './evidence.js';
+import {marketSources} from './market.js';
 import {relevantBenchmarkGroups,benchmarkFocus} from './performance.js';
 import {purchaseProfiles} from './research-plan.js';
 import {valuePriority} from './preferences.js';
-import {metrics} from './domain.js';
+import {metrics,publicURL} from './domain.js';
+import {decisionEvidence} from './decision-evidence.js';
 import {suggestedCriteria,criterionInfo,criterionGroup,priorityList,mixedDecision,practicalGap,groups,requiresBasis,matchingBasis} from './criteria.js';
 const ids=r=>r.options.map(o=>o.id);
 const finite=v=>typeof v==='number'&&Number.isFinite(v);
@@ -39,7 +41,7 @@ export function restoreSettings(report,saved={}){
   if(!saved.criteriaVersion){
     for(const k of ['performance','personal','total'])if(!Object.hasOwn(s.weights,k)&&defaults.weights[k]>0)s.weights[k]=defaults.weights[k];
   }
-  s.customPriorities=Object.fromEntries(Object.entries(s.customPriorities).filter(([k])=>criterionInfo(k,s)&&/^custom-\d+$/.test(k)).slice(0,8).map(([k,p])=>[k,{label:p.label,group:criterionGroup(k,s),ratings:isObject(p.ratings)?p.ratings:{}}]));
+  s.customPriorities=Object.fromEntries(Object.entries(s.customPriorities).filter(([k])=>criterionInfo(k,s)&&/^custom-\d+$/.test(k)).slice(0,8).map(([k,p])=>[k,{label:p.label,group:criterionGroup(k,s),ratings:isObject(p.ratings)?p.ratings:{},...(p.manual===true&&{manual:true})}]));
   return s;
 }
 export function performanceCriterion(r,requestedFocus){
@@ -64,6 +66,82 @@ function ratingFor(r,s,key,id){
   if(rating.sourceId==='assumption')return rating.value;
   return r.sources?.some(src=>src.id===rating.sourceId&&src.optionId===id)?rating.value:null;
 }
+// A matched measurement can fill an existing suggested priority. Keep
+// its physical units, direction and citations. Never write to ratings or
+// rows, or infer a metric from the name of a user-created priority.
+const measures={
+  smoothness:{group:'display',label:'Native refresh rate',direction:1,gap:'refresh'},
+  endurance:{group:'battery',label:'Tested battery runtime',direction:1,gap:'batteryTest'},
+  charging:{group:'battery',label:'Measured charging time',direction:-1,gap:'charging'},
+  export:{group:'performance',label:'Repeated export time',direction:-1,gap:'performance'}
+};
+// A matched higher-storage offer can put two different base models on
+// equal footing. Verify every quoted configuration, including on reopen.
+// Base rows and exact limits on those rows keep their original meaning.
+function matchedOfferCapacity(r,s){
+  if(!['phone','tablet'].includes(r.profile)||!weight(s,'capacity')||!r.rows.capacity||!r.rows.price||
+    !matchingBasis(r,s,'price')||r.options.some(o=>nonnegative(s.assumedPrices?.[o.id])||
+      !finite(r.rows.capacity[o.id]?.value)||!r.rows.price?.[o.id]?.priceBasis))return;
+  const sources=marketSources(r.sources,r.profile);
+  const values={};
+  for(const o of r.options){
+    const cell=r.rows.price[o.id];
+    if(!finite(cell.value)||cell.status==='Conflict')return;
+    for(const c of cell.claims||[]){
+      const src=sources.find(x=>x.id===c.sourceId&&x.optionId===o.id&&x.model===o.name);
+      if(!src||c.optionId!==o.id||c.key!=='price'||c.value!==cell.value||
+        !validateClaim(c,sources)||!freshPriceClaim(c,src,r.date))continue;
+      const offer=retailOffer(c.quote,src);
+      const value=Number(offer?.configuration.match(/^(\d+) GB$/)?.[1]);
+      if(offer?.basis===cell.priceBasis&&value>0){
+        values[o.id]={value,sourceId:c.sourceId};break;
+      }
+    }
+    if(!values[o.id])return;
+  }
+  if(r.options.every(o=>values[o.id].value===r.rows.capacity[o.id].value))return;
+  return {group:'storage',label:'Offered storage',direction:1,gap:'capacity',unit:'GB',values};
+}
+function adaptiveMeasurements(r,s){
+  const selected={};
+  if(r.highStakes||r.mode!=='live'||!Array.isArray(r.sources)||
+    new Set(r.sources.map(src=>src.id)).size!==r.sources.length)return selected;
+  const capacity=matchedOfferCapacity(r,s);
+  if(capacity)selected.capacity=capacity;
+  if(!Array.isArray(r.decisionPlan?.factors)||!Object.keys(s.customPriorities||{}).some(k=>weight(s,k)))return selected;
+  const existing=priorityList(r,s).filter(k=>['performance','batteryTest'].includes(k)&&weight(s,k)>0)
+    .map(k=>performanceCriterion(r,k==='batteryTest'?'battery':undefined)?.group).filter(Boolean);
+  for(const {key,topic,label,comparable:pair,records} of decisionEvidence(r,s)){
+    const rule=measures[topic],priority=s.customPriorities?.[key];
+    if(!rule||!priority||priority.manual||!weight(s,key)||priority.group!==rule.group||
+      !r.decisionPlan.factors.some(f=>f?.key===key&&f.label===label&&f.id==='topic:'+label&&f.group===rule.group&&f.kind==='measurable'))continue;
+    // Even a partially entered assessment changes the scale for the whole
+    // comparison. A 1–5 minimum must never be satisfied by hours or Hz.
+    if(s.limits?.[key]||Object.values(priority.ratings||{}).some(v=>v?.value!=null||v?.sourceId))continue;
+    const first=pair[0];
+    if(pair.length!==r.options.length||!r.options.every(o=>pair.some(m=>m.optionId===o.id&&
+      finite(m.value)&&m.value>0&&m.unit===first.unit&&r.sources.some(src=>src.id===m.sourceId&&
+        src.optionId===o.id&&src.model===o.name&&publicURL(src.url)&&src.excerpt.includes(m.quote)))))continue;
+    if(topic==='smoothness'){
+      if(weight(s,'refresh')&&r.rows.refresh)continue;
+      if(!pair.every(m=>m.basis==='Native panel rate'&&m.unit==='Hz'&&m.kind==='Manufacturer rating'&&
+        validateClaim({...m,key:'refresh'},r.sources)))continue;
+    }else{
+      // decisionEvidence reconstructs verifiedTestGroups from the source
+      // passages. Do not choose among competing protocols or score a test
+      // already used as the general performance or battery criterion.
+      const sameTest=m=>['test','unit','method','publisher','sample'].every(k=>m[k]===first[k]);
+      if(first.sample!=='publisher test'||!first.method||!pair.every(sameTest)||
+        records.some(m=>m.test&&!sameTest(m))||existing.some(g=>sameTest(g[0])))continue;
+      if(topic==='export'&&(!/\b(?:repeated|sustained|back[ -]to[ -]back|consecutive)\b/i.test(first.method)||
+        !/\b(?:project|clip)\b/i.test(first.method)||!/\b(?:codec|preset)\b/i.test(first.method)))continue;
+      if(topic==='endurance'&&!/\b[1-9]\d*\s*(?:nits|cd\/m2|% brightness)\b/i.test(first.method))continue;
+    }
+    selected[key]={...rule,topic,unit:first.unit,basis:first.method||first.basis,
+      values:Object.fromEntries(pair.map(m=>[m.optionId,{value:m.value,sourceId:m.sourceId}]))};
+  }
+  return selected;
+}
 // The hardware used for a strict purchase requirement comes from
 // the very offer supporting the current price, not a family spec sheet.
 export function confirmedPurchaseHardware(r,id){
@@ -87,10 +165,14 @@ function purchaseHardware(r,s,id){
   return nonnegative(s.assumedPrices?.[id])?scenarioHardware(r,s,id):confirmedPurchaseHardware(r,id);
 }
 export function valueFor(r,s,key,id){
+  return scoredValue(r,s,key,id,key.startsWith('custom-')||key==='capacity'?adaptiveMeasurements(r,s):null);
+}
+function scoredValue(r,s,key,id,measured){
   if(key==='total'){
     const estimate=s.compareTotals?costEstimate(r,s,id):null;
     return estimate&&!estimate.omitted?.length?estimate.total:null;
   }
+  if(measured?.[key])return measured[key].values[id]?.value??null;
   if(key==='personal'||key.startsWith('custom-'))return ratingFor(r,s,key,id);
   if(key==='performance'||key==='batteryTest'){
     const match=performanceCriterion(r,key==='batteryTest'?'battery':undefined)?.group.find(m=>m.optionId===id);
@@ -107,8 +189,8 @@ export function valueFor(r,s,key,id){
   return key===priceKey(r.profile)?Math.max(0,value+(s.adjustments?.[id]||0)):value;
 }
 export const needsBasis=requiresBasis;
-function comparableValue(r,s,k,options){
-  return matchingBasis(r,s,k,options)&&options.every(o=>finite(valueFor(r,s,k,o.id)));
+function comparableValue(r,s,k,options,measured){
+  return matchingBasis(r,s,k,options)&&options.every(o=>finite(scoredValue(r,s,k,o.id,measured)));
 }
 const limitsFor=(r,s)=>Object.entries(s.limits||{}).filter(([key,limit])=>
   criterionInfo(key,s)&&(Object.hasOwn(r.rows,key)||priorityList(r,s).includes(key))&&['min','max'].includes(limit?.operator)&&nonnegative(limit.value));
@@ -127,7 +209,8 @@ function requirementState(r,s,o){
   for(const [k,limit] of limitsFor(r,s)){
     const purchaseRequired=r.mode==='live'&&r.profile==='laptop'&&['ram','ssd'].includes(k);
     const configured=Number.isFinite(purchaseHardware(r,s,o.id)?.[k]);
-    const v=purchaseRequired&&!configured?null:valueFor(r,s,k,o.id),label=criterionInfo(k,s).label;
+    const v=purchaseRequired&&!configured?null:k.startsWith('custom-')?ratingFor(r,s,k,o.id):
+      k==='capacity'?r.rows.capacity?.[o.id]?.value:valueFor(r,s,k,o.id),label=criterionInfo(k,s).label;
     if(purchaseRequired&&!configured){notes.push({state:'Requirement unchecked',label,detail:'Available or base hardware is not a confirmed current purchase configuration.'});continue;}
 
     if(!finite(v))notes.push({state:'Requirement unchecked',label,detail:'The required value is unknown.'});
@@ -159,7 +242,8 @@ export function score(r,s){
   const scope=eligible.length?eligible:r.options;
   const active=priorityList(r,s).filter(k=>weight(s,k)>0);
   const grouped=groupRows(r,s,active);
-  const comparable=grouped.flatMap(g=>g.keys.filter(k=>comparableValue(r,s,k,scope)));
+  const measured=adaptiveMeasurements(r,s);
+  const comparable=grouped.flatMap(g=>g.keys.filter(k=>comparableValue(r,s,k,scope,measured)));
   const missing=grouped.flatMap(g=>g.keys.filter(k=>!comparable.includes(k)));
   const groupsResult=grouped.map(g=>{
     const wanted=g.keys.reduce((a,k)=>a+weight(s,k),0);
@@ -174,13 +258,14 @@ export function score(r,s){
   const ranked=eligibleStates.map(o=>{
     const parts=groupsResult.filter(g=>g.coverage>0&&o.state==='Eligible').map(g=>{
       const measurements=g.available.map(k=>{
-        const values=scope.map(x=>valueFor(r,s,k,x.id)),v=valueFor(r,s,k,o.id);
-        const best=direction(k)>0?Math.max(...values):Math.min(...values);
-        const difference=practicalGap(k,best,v);
+        const metric=measured[k];
+        const values=scope.map(x=>scoredValue(r,s,k,x.id,measured)),v=scoredValue(r,s,k,o.id,measured);
+        const best=(metric?.direction??direction(k))>0?Math.max(...values):Math.min(...values);
+        const difference=practicalGap(metric?.gap||k,best,v);
         const fit=difference?Math.max(0,100*(1-Math.abs(best-v)/Math.max(...values.map(Math.abs),1))):100;
         const rating=k==='personal'?s.ratings?.[o.id]:s.customPriorities?.[k]?.ratings?.[o.id];
         const hardware=r.profile==='laptop'&&['ram','ssd'].includes(k)?purchaseHardware(r,s,o.id):null;
-        const sourceIds=hardware?[hardware.sourceId].filter(Boolean):['performance','batteryTest'].includes(k)?[performanceCriterion(r,k==='batteryTest'?'battery':undefined)?.group.find(m=>m.optionId===o.id)?.sourceId].filter(Boolean):
+        const sourceIds=metric?[metric.values[o.id].sourceId]:hardware?[hardware.sourceId].filter(Boolean):['performance','batteryTest'].includes(k)?[performanceCriterion(r,k==='batteryTest'?'battery':undefined)?.group.find(m=>m.optionId===o.id)?.sourceId].filter(Boolean):
           rating?[rating.sourceId].filter(id=>id&&id!=='assumption'):
           k==='total'||k===priceKey(r.profile)&&nonnegative(s.assumedPrices?.[o.id])?[]:
           (r.rows[k]?.[o.id]?.claims||[]).map(c=>c.sourceId);
@@ -220,7 +305,8 @@ export function score(r,s){
   }
   const assumed=active.some(k=>(k==='personal'||k.startsWith('custom-'))&&scope.some(o=>(k==='personal'?s.ratings?.[o.id]:s.customPriorities[k]?.ratings?.[o.id])?.sourceId==='assumption'))||
     Object.values(r.rows).some(row=>Object.values(row).some(c=>c.status==='User-provided'))||Object.keys(s.assumedPrices||{}).length>0||Object.values(s.adjustments||{}).some(v=>v!==0)||s.compareTotals;
-  return {ranked,comparable,coverage,title,reason,groups:groupsResult,missing,criticalMissing,definitive,assumed};
+  return {ranked,comparable,coverage,title,reason,groups:groupsResult,missing,criticalMissing,definitive,assumed,
+    ...(Object.keys(measured).length&&{measured})};
 }
 export function costEstimate(r,s,id){
   const months=Math.min(120,Math.max(1,Math.round(s.months||12)));

@@ -1,12 +1,11 @@
 {
   "name": "decisionflow",
-  "version": "1.0.0",
+  "version": "1.1.0-beta",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "build": "node scripts/prepare-assets.js",
-    "dev": "python3 Preview.command --no-open --port 4173"
+    "build": "node scripts/prepare-assets.js"
   },
   "engines": {
     "node": ">=22.13"

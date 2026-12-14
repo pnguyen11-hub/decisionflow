@@ -37,7 +37,7 @@ export const metrics = {
   monthly: metric('Monthly cost', 'USD/mo', -1, 'Published recurring charge'),
   price: metric('Purchase price', 'USD', -1, 'Current single purchase, before tax'),
   upfront: metric('Upfront cost', 'USD', -1, 'One-time, nonrefundable cost'),
-  deposit: metric('Security deposit', 'USD', -1, 'Refundable amount due at move-in'),
+  deposit: metric('Security deposit', 'USD', -1, 'Deposit due at move-in. Check refund conditions.'),
   commute: metric('One-way commute', 'min', -1, 'One way, same destination and travel mode'),
   trip: metric('Cost per trip', 'USD/trip', -1, 'Same route, one way'),
   time: metric('Time required', 'hours', -1, 'Same task and scope'),
@@ -95,7 +95,7 @@ export function resolveProfile(names, hint) {
   return type !== 'general' || !Object.hasOwn(profileLabels,hint) ? type : hint;
 }
 export function iPhoneModelsIn(text) {
-  return [...text.toLowerCase().matchAll(/iphone\s+(?:se|air|\d+[a-z]?)(?:\s+(?:pro max|pro|plus|mini))?/g)].map(hit=>hit[0]);
+  return [...text.toLowerCase().matchAll(/iphone\s+(?:se|air|\d+[a-z]?)(?:\s+(?:pro max|pro|plus|mini|air))?\b/g)].map(hit=>hit[0]);
 }
 export function publicURL(raw) {
   if (!raw || typeof raw !== 'string' || raw.length > 1800) return '';

@@ -11,6 +11,10 @@ import {digest} from './cache.js';
 import {signals} from './staged-analysis.js';
 import {contentIdentity} from './passages.js';
 import {retailOffer} from '../public/lib/offers.js';
+import {researchTopics} from '../public/lib/research-plan.js';
+import {matchesTopic} from '../public/lib/factor-topics.js';
+import {decisionEvidence} from '../public/lib/decision-evidence.js';
+import {checkedBenchmarkGroups} from '../public/lib/benchmarks.js';
 
 const manufacturerOnly=new Set(['web','video','playback','streamed','listening','runtime','thunderbolt','ssd']);
 const costKeys=new Set(['price','rent','monthly','upfront','deposit','trip']);
@@ -49,8 +53,10 @@ export function eligibleExtractSources(hits,options,profile) {
   return [...entries.values()];
 }
 
-export function selectExtractTargets({options,profile,interests={},sources,hits,now,excluded=new Set()}) {
-  const rows=evaluate(options,profile,sources,now,[],interests),keys=criteriaFor(profile,options.map(o=>o.name));
+export function selectExtractTargets({options,profile,interests={},sources,hits,now,excluded=new Set(),rows=evaluate(options,profile,sources,now,[],interests)}) {
+  const keys=criteriaFor(profile,options.map(o=>o.name));
+  const topics=researchTopics(interests.topics);
+  const readings=topics.length?decisionEvidence({profile,options,sources,pairedTests:checkedBenchmarkGroups(sources),insightInterests:interests}):[];
   const ranked=[];
   for(const candidate of eligibleExtractSources(hits,options,profile)){
     const {url,option,title,category,item}=candidate;
@@ -86,15 +92,20 @@ export function selectExtractTargets({options,profile,interests={},sources,hits,
         (!['housing','service','transport','general'].includes(profile)||['area','lease','term'].includes(k));
       return !!signals[k]?.[0].test(text)||incomplete&&specification.test(title)&&commonSpec;
     });
-    if(!expected.length)continue;
+    // A promising review snippet may contain no standard catalog metric.
+    // Require a named, eligible source plus a signal for an unmet topic.
+    const adaptive=readings.filter(f=>!f.records.some(m=>m.optionId===option.id&&!m.related)&&
+      matchesTopic(f.topic,text)&&['Official','Provided website','Independent review'].includes(category)&&incomplete)
+      .map(f=>'topic:'+f.topic);
+    if(!expected.length&&!adaptive.length)continue;
     // Full mixed pages are only worth one more attempt if a missing label
     // actually appears in their raw text, not just in the title or a menu.
-    const missing=expected.filter(k=>incomplete||k==='price'&&undatedOffer||signals[k]?.[0].test(raw));
+    const missing=[...expected.filter(k=>incomplete||k==='price'&&undatedOffer||signals[k]?.[0].test(raw)),...adaptive];
     if(!missing.length)continue;
     const details=resource&&category==='Official'?sources.filter(s=>s.optionId===option.id&&documentResource(s.url)===resource).flatMap(documentDetails):[];
     if(raw.length>=1600&&raw.length<40000&&!/\[\.\.\.\]|content truncated/i.test(raw)&&details.length&&
       missing.every(k=>details.some(d=>d.key===k||['web','video'].includes(k)&&d.key==='battery')))continue;
-    const prioritized=missing.some(k=>interests.priorityKeys?.includes(k)||interests.price&&costKeys.has(k));
+    const prioritized=missing.some(k=>k.startsWith('topic:')||interests.priorityKeys?.includes(k)||interests.price&&costKeys.has(k));
     const score=authority[category]+sourceRank(item,option)+missing.reduce((n,k)=>n+(interests.priorityKeys?.includes(k)||interests.price&&costKeys.has(k)?6:2),0)+Number(incomplete)*3;
     ranked.push({...candidate,profile,missing,prioritized,score});
   }
@@ -116,8 +127,11 @@ function apply(capture,targets,sources,options,diagnostics=[]) {
     collect([item],target.option,capture.retrieved,checked,options,{extracted:true,diagnostics,profile:target.profile||profileFor(options.map(o=>o.name))});
     if(!checked.length)continue;
     const keys=target.missing||Object.keys(signals);
-    const useful=checked.some(s=>sourceQuotes(s).some(q=>keys.some(k=>supportedValue(k,q,s,true)!==null ||
-      (!costKeys.has(k)&&signals[k]?.[0].test(q)&&signals[k]?.[1].test(q)))));
+    const topics=target.missing?target.missing.filter(k=>k.startsWith('topic:')).map(k=>k.slice(6)):null;
+    const adaptive=decisionEvidence({options,profile:target.profile||profileFor(options.map(o=>o.name)),sources:checked,
+      insightInterests:{topics:topics||target.topics||[]}}).some(f=>f.records.length);
+    const useful=adaptive||checked.some(s=>sourceQuotes(s).some(q=>keys.some(k=>!k.startsWith('topic:')&&(supportedValue(k,q,s,true)!==null ||
+      (!costKeys.has(k)&&signals[k]?.[0].test(q)&&signals[k]?.[1].test(q))))));
     if(!useful){
       diagnostics.push({optionId:target.option.id,url:target.url,status:'rejected',reason:'Extracted page contains no evidence for missing comparison criteria'});
       continue;
@@ -129,7 +143,7 @@ function apply(capture,targets,sources,options,diagnostics=[]) {
 }
 
 // Read previously obtained extracts before considering another provider call.
-export async function reuseExtracts({hits,options,profile=profileFor(options.map(o=>o.name)),sources,cache,seen=new Map(),applied=new Set(),loaded=new Set(),emit=()=>{},diagnostics=[]}) {
+export async function reuseExtracts({hits,options,profile=profileFor(options.map(o=>o.name)),interests={},sources,cache,seen=new Map(),applied=new Set(),loaded=new Set(),emit=()=>{},diagnostics=[]}) {
   if(!cache)return;
   const candidates=eligibleExtractSources(hits,options,profile);
   for(const url of new Set(candidates.map(c=>c.url))){
@@ -139,7 +153,7 @@ export async function reuseExtracts({hits,options,profile=profileFor(options.map
     loaded.add(url);
     const pending=candidates.filter(c=>c.url===url&&!applied.has(c.option.id+'|'+url));
     if(!pending.length)continue;
-    const accepted=apply(saved,pending,sources,options,diagnostics);
+    const accepted=apply(saved,pending.map(c=>({...c,profile,topics:researchTopics(interests.topics)})),sources,options,diagnostics);
     for(const c of pending)applied.add(c.option.id+'|'+url);
     emit({stage:'Cached Tavily extract',url,optionIds:candidates.filter(c=>c.url===url).map(c=>c.option.id),status:accepted?'reused':'cached content not useful',tavilyCredits:0});
   }

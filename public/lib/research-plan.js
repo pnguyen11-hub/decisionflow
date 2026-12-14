@@ -1,5 +1,29 @@
 import { ambiguous, criteriaFor, typeFor } from './domain.js';
 import { mixedDecision } from './criteria.js';
+import {topicKeys,topicFor} from './factor-topics.js';
+
+// The browser sends only a bounded vocabulary. Validate it again at the
+// Worker boundary. Never transmit free-text priorities, goals or a budget.
+export function researchTopics(raw){
+  return Array.isArray(raw)?[...new Set(raw.filter(k=>topicKeys.includes(k)))].slice(0,6):[];
+}
+export function planInterests(plan,preferences,profile){
+  const weights=plan.weights;
+  const active=plan.factors.filter(f=>f.weight>=3).sort((a,b)=>b.weight-a.weight);
+  const topics=researchTopics([...active,...plan.checks.filter(f=>weights[f.key]>0)].map(f=>topicFor(f.label)));
+  const priorityKeys=active.filter(f=>f.weight>=4&&(Object.hasOwn(specPriority,f.key)||f.key==='thunderbolt')).map(f=>f.key);
+  if(weights.price>=4)priorityKeys.unshift('price');
+  const price=preferences.price||['price','rent','monthly','total'].some(k=>weights[k]>=4)||
+    active.some(f=>f.pending)&&['price','rent','monthly','total'].some(k=>weights[k]>=3)||
+    Object.keys(preferences.purchaseTarget||{}).length>0;
+  const review=preferences.review||weights.performance>=4||weights.batteryTest>=4||
+    topics.some(t=>!['ownership','lease','fees','quota','support','apps','features'].includes(t));
+  const owner=preferences.owner||topics.some(t=>['quiet','maintenance','comfort','fit','reliability','arrival','uptime','ease'].includes(t));
+  const battery=preferences.battery||weights.batteryTest>=4||profile==='laptop'&&['web','video'].some(k=>weights[k]>=4);
+  const focus=battery&&!weights.performance&&(!preferences.performanceFocus||preferences.performanceFocus==='daily')?'battery':preferences.performanceFocus;
+  return {...preferences,performanceFocus:focusFor(profile,focus),price,review:review||battery,owner,battery,topics,priorityKeys,
+    essentialPrice:price&&(preferences.essentialPrice||['price','rent','monthly','total'].some(k=>weights[k]>=4)||Object.keys(preferences.purchaseTarget||{}).length>0)};
+}
 export const brands = [
   [/macbook|iphone|ipad|airpods|apple watch/i, 'apple.com'],
   [/thinkpad|lenovo/i, 'lenovo.com'],
@@ -80,6 +104,7 @@ export function performanceFocus(context='') {
   if(/\b(?:commute|travel time|transit)\b/i.test(context))return 'commute';
   if(/\b(?:latency|throughput|internet|network|broadband)\b/i.test(context))return 'network';
   if(/\b(?:noise cancellation|audio|headphones|sound)\b/i.test(context))return 'audio';
+  if(/\b(?:(?:everyday|daily|day[ -]to[ -]day|ordinary)(?: use| app)? performance|performance (?:for|in) (?:everyday|daily) use)\b/i.test(context))return 'daily';
   if(/\b(?:display|monitor|brightness|refresh rate)\b/i.test(context))return 'display';
   if(/\b(?:battery|runtime|endurance)\b/i.test(context))return 'battery';
   return 'daily';
@@ -127,6 +152,7 @@ export function purchaseTarget(raw,profile){
   if(profile!=='laptop'||!raw||typeof raw!=='object')return {};
   return Object.fromEntries([['ram',512],['ssd',16000]].filter(([k,max])=>Number.isInteger(raw[k])&&raw[k]>0&&raw[k]<=max).map(([k])=>[k,raw[k]]));
 }
+export const storageSizes=[64,128,256,512,1000,2000];
 export function offerMeetsTarget(offer,interests={}){
   const target=purchaseTarget(interests.purchaseTarget,'laptop');
   return Object.entries(target).every(([k,v])=>Number.isFinite(offer?.hardware?.[k])&&offer.hardware[k]>=v);
@@ -199,7 +225,7 @@ export function discoverySearchPlan(options,profile,interests={}) {
 // explicit bounded preference; "any" never adds "new".
 const primaryRetail=['www.bestbuy.com','www.walmart.com','www.amazon.com','www.newegg.com','www.bhphotovideo.com'];
 const resaleRetail=['www.backmarket.com','swappa.com','www.ebay.com'];
-const independentDomains=['www.notebookcheck.net','www.pcmag.com','www.tomsguide.com','www.rtings.com'];
+export const independentDomains=['www.notebookcheck.net','www.pcmag.com','www.tomsguide.com','www.rtings.com'];
 export function focusFor(profile,focus='daily'){
   if(profile==='headphones')return ['battery','audio'].includes(focus)?focus:'audio';
   if(profile==='television')return 'display';
@@ -325,6 +351,10 @@ export function cacheCandidates(options,profile,plan=[]) {
   const all = [...previousTargetPlan(options,profile,oldFlags),...previousPlan(options,profile),...legacySearchPlan(options,profile),...discoverySearchPlan(options,profile),...searchPlan(options,profile),...priorSearchPlan(options,profile),...priorLaptopPlan(options,profile),...plan];
   for (const stage of ['price','review','owner']) all.push(...legacySearchPlan(options,profile,{[stage]:true}),...discoverySearchPlan(options,profile,{[stage]:true}),...searchPlan(options,profile,{[stage]:true}),...priorSearchPlan(options,profile,{[stage]:true}),...priorLaptopPlan(options,profile,{[stage]:true}));
   const previousPriorities=plan[0]?.priorityKeys||[];
+  // Only look up these old community queries in the private raw cache.
+  // Uncached aliases never become approved search jobs.
+  for(const {previousQuery,option,stage} of plan)
+    if(previousQuery)all.push({option,stage,query:previousQuery,domains:['reddit.com']});
   all.push(...discoverySearchPlan(options,profile,{price:true,review:true,priorityKeys:previousPriorities}),
     ...discoverySearchPlan(options,profile,{price:true,review:true,owner:true,priorityKeys:previousPriorities}));
   if(purchaseProfiles.has(profile)){

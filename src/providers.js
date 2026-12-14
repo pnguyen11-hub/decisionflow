@@ -12,6 +12,13 @@ export function uncertainSearchTimeout(error) {
   const code=error?.cause?.code||error?.code;
   return !beforeDispatchFailure(error)&&(error?.name==='TimeoutError'||['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(code));
 }
+function basicCredits(data,kind){
+  const credits=data?.usage?.credits;
+  if(credits==null||credits===0||credits===1)return credits;
+  throw Object.assign(new ResearchError(kind+' returned unexpected credit usage. Further Tavily requests stopped.',502),{
+    providerCredits:Number.isFinite(credits)&&credits>0?credits:null,stopTavily:true
+  });
+}
 export async function tavily(job, env) {
   let response;
   try {
@@ -39,20 +46,18 @@ export async function tavily(job, env) {
   } catch (e) {
     throw Object.assign(new ResearchError('The search service could not be reached.', 502),{rejectedBeforeSearch:beforeDispatchFailure(e),notDispatched:beforeDispatchFailure(e),searchTimeout:uncertainSearchTimeout(e)});
   }
+  const data=await response.json().catch(()=>null);
+  const credits=basicCredits(data,'Basic Search');
   if (!response.ok) {
     const limited = [402, 429, 432, 433].includes(response.status);
     const error = new ResearchError(limited ? 'Tavily rejected the search under its provider allowance or request rate limit.' :
       'Tavily could not complete the search (HTTP ' + response.status + ').', limited ? 429 : 502);
-    error.rejectedBeforeSearch = [400, 401, 402, 403, 404, 422, 429, 432, 433].includes(response.status);
+    error.rejectedBeforeSearch = !credits&&[400, 401, 402, 403, 404, 422, 429, 432, 433].includes(response.status);
+    if(credits)error.providerCredits=credits;
     throw error;
   }
-  const data = await response.json();
-  if (!Array.isArray(data.results)) throw new ResearchError('Search returned an unreadable response.', 502);
-  if(Number.isFinite(data.usage?.credits)){
-    if(data.usage.credits>1||data.usage.credits<0||!Number.isInteger(data.usage.credits))
-      throw Object.assign(new ResearchError('Basic Search returned unexpected credit usage. Further Tavily requests stopped.',502),{providerCredits:data.usage.credits,stopTavily:true});
-    data.results.credits=data.usage.credits;
-  }
+  if (!Array.isArray(data?.results)) throw new ResearchError('Search returned an unreadable response.', 502);
+  if(credits!=null)data.results.credits=credits;
   return data.results;
 }
 
@@ -86,15 +91,14 @@ export async function tavilyExtract(urls,env,call=fetch) {
     throw Object.assign(new ResearchError('The extraction service could not be reached.',502),{
       rejectedBeforeSearch:beforeDispatchFailure(e),notDispatched:beforeDispatchFailure(e)});
   }
+  const data=await response.json().catch(()=>null);
+  const credits=basicCredits(data,'Extract');
   if(!response.ok){
     throw Object.assign(new ResearchError('Tavily could not complete extraction (HTTP '+response.status+').',response.status===429?429:502),{
-      rejectedBeforeSearch:[400,401,402,403,404,422,429,432,433].includes(response.status)});
+      rejectedBeforeSearch:!credits&&[400,401,402,403,404,422,429,432,433].includes(response.status),
+      ...(credits&&{providerCredits:credits})});
   }
-  const data=await response.json();
-  if(!Array.isArray(data.results)||!Array.isArray(data.failed_results))throw new ResearchError('Extract returned an unreadable response.',502);
-  const credits=data.usage?.credits;
-  if(Number.isFinite(credits)&&(credits<0||credits>1||!Number.isInteger(credits)))
-    throw Object.assign(new ResearchError('Extract returned unexpected credit usage. Further Tavily requests stopped.',502),{providerCredits:credits,stopTavily:true});
+  if(!Array.isArray(data?.results)||!Array.isArray(data.failed_results))throw new ResearchError('Extract returned an unreadable response.',502);
   const seen=new Set(),results=[];
   for(const item of data.results){
     const url=extractURL(item?.url);
@@ -107,5 +111,5 @@ export async function tavilyExtract(urls,env,call=fetch) {
   return {results,failed,credits:Number.isInteger(credits)?credits:null,
     // A confirmed all-failed batch costs nothing. A response that omits URLs
     // is uncertain; do not refund its safety reservation.
-    confirmedNoCharge:results.length===0&&failed.length===urls.length&&(credits===0||credits==null)};
+    confirmedNoCharge:results.length===0&&failed.length===urls.length&&credits===0};
 }

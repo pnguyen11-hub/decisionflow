@@ -1,4 +1,5 @@
 import {admit,enabled} from './public-access.js';
+import {countExcess} from './tavily-budget.js';
 import { cacheOperation } from './cache.js';
 import { aiOperation } from './ai-allowance.js';
 import { dailyNeuronCap } from '../public/lib/ai-budget.js';
@@ -12,6 +13,7 @@ export function limits(env) {
   return {
     month: cap('MONTHLY_SEARCH_CAP', 800),
     day: cap('DAILY_SEARCH_CAP', 24),
+    starts: cap('PUBLIC_START_CAP', 10),
     window: cap('TEN_MINUTE_RUN_CAP', 3),
     ai: cap('DAILY_AI_CAP', enabled(env)?40:4)
   };
@@ -33,7 +35,7 @@ export class ResearchUsage {
     };
     if(route==='/public'){
       if(!enabled(this.env)&&!msg.finish)return Response.json({ok:false},{status:503});
-      const result=this.storage.transactionSync(()=>admit(sql,Date.now(),msg));
+      const result=this.storage.transactionSync(()=>admit(sql,Date.now(),msg,limits(this.env).starts));
       return Response.json(result,{status:result.status||200});
     }
     if(route.startsWith('/ai-')){
@@ -45,6 +47,10 @@ export class ResearchUsage {
       return Response.json(result,{status:result.ok?200:result.status||429});
     }
     if (route === '/cache') return Response.json(this.storage.transactionSync(() => cacheOperation(sql,msg)));
+    if (route === '/excess') {
+      this.storage.transactionSync(()=>countExcess(sql,msg));
+      return Response.json({ok:true});
+    }
     if (route === '/refund') {
       this.storage.transactionSync(() => {
         for (const k of msg.charged) if(/^[mdw][0-9-]+$/.test(k))sql('UPDATE usage SET n=n-1 WHERE bucket=? AND n>0', k);

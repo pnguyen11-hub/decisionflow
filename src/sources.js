@@ -7,8 +7,9 @@ import {observations,observationKind} from '../public/lib/observations.js';
 import {evaluate,sourceQuotes,supportedValue} from '../public/lib/evidence.js';
 import {electronicOfferSource,retailOffer} from '../public/lib/offers.js';
 import {specRows} from '../public/lib/spec-tables.js';
+import {reviewPassages} from '../public/lib/review-context.js';
 export { matchesOption } from '../public/lib/identity.js';
-import { otherModel, matchesOption, mentionsOption, confirmedDate, officialIdentityNames } from '../public/lib/identity.js';
+import { otherModel, matchesOption, mentionsOption, confirmedDate, officialIdentityNames, multipleStartingPrices } from '../public/lib/identity.js';
 import { scopeSource,contentIdentity,retailListingSection,benchmarkListingSection,compatibilityListSection,namedRows } from './passages.js';
 import {
   publicURL,criteriaFor
@@ -42,6 +43,30 @@ export function sourceRank(item,option) {
   return Number(Boolean(localIdentity({...item,url},option)?.official))*100+Number(exact)*8+Number(category==='Official'||category==='Provided website')*6+
     Number(support)*8+Number(technical)*5+Number(category==='Official'&&isTechnicalHost(u.hostname)&&technical)*10-Number(!contentIdentity(item,option,{identityNames}).ok)*40;
 }
+// A result belongs to a query, not necessarily to one option. Recheck
+// identity, country, role and passages separately for every named subject.
+// Never clone an already-scoped source or give its claims a second owner.
+export function collectResults(results,primary,now,sources,options,settings={}) {
+  collect(results,primary,now,sources,options,settings);
+  for(const other of options){
+    if(other.id===primary.id)continue;
+    const shared=results.filter(item=>typeof item?.title==='string'&&
+      (mentionsOption(item.title,other.name)||
+        /^\s*\|/m.test(item.raw_content||item.content||'')&&namedRows(item,other).length));
+    if(shared.length)collect(shared,other,now,sources,options,settings);
+  }
+  // Supplement only a review that passed the normal identity and source
+  // checks on both sides of this same capture. Never admit a page this way.
+  if(options.length===2)for(const item of results.slice(0,4)){
+    const url=publicURL(item.url);
+    if(!url||!item.raw_content||!options.every(o=>mentionsOption(item.title,o.name)))continue;
+    const pair=options.map(o=>sources.find(s=>s.optionId===o.id&&s.category==='Independent review'&&
+      s.url===url&&s.model===o.name&&s.title===item.title&&s.retrieved===now));
+    if(!pair.every(Boolean))continue;
+    const passages=reviewPassages(item.raw_content,options);
+    if(passages.length)for(const source of pair)source.reviewPassages=passages;
+  }
+}
 export function collect(results, option, now, sources, options=[option], {extracted=false,recheck=false,diagnostics=[],profile}={}) {
   let accepted=0;
   const rank=item=>sourceRank(item,option)+(publicURL(item.url)?marketPage(item.url,profile,roleOf(item.url,option)).rank||0:0);
@@ -72,7 +97,7 @@ export function collect(results, option, now, sources, options=[option], {extrac
     }
     const identityNames=category==='Official'?officialIdentityNames({...item,url},option):[option.name];
     if(local||transport)identityNames.push((local||transport).alias);
-    const settings={extracted,identityNames,
+    const settings={extracted,identityNames,review:category==='Independent review',
       allowNamedRows:['Official','Provided website','Marketplace'].includes(category),
       allowDocumentRecords:['Official','Provided website'].includes(category)&&
         (!!documentResource(url)||/\b(?:specifications?|datasheet|technical reference)\b/i.test(title))};
@@ -107,10 +132,12 @@ export function collect(results, option, now, sources, options=[option], {extrac
       ? sections.filter(s=>!s.column&&/\b(?:specifications|specs)\b/i.test(title+' '+s.heading)).flatMap(s=>specRows(['# '+title,s.heading,s.text].join('\n'),option.name)) : [];
     const existing = sources.find(s => s.optionId === option.id && s.url === url);
     const published=confirmedDate(item.published_date,title,category,excerpt,now);
-    const offerSource={url,category,model:option.name,purchaseProfile:profile,excerpt,scopeSections:sections};
+    const catalog=multipleStartingPrices(item.raw_content||item.content);
+    const offerSource={url,category,model:option.name,purchaseProfile:profile,excerpt,scopeSections:sections,...(catalog?{mixedCatalog:true}:{})};
     const observed=extracted&&!item.published_date?sourceQuotes(offerSource).filter(q=>retailOffer(q,offerSource)):[];
     const offerObservation=observed.length?{retrieved:now,quotes:observed}:null;
     if (existing) {
+      if(catalog)existing.mixedCatalog=true;
       if(recheck&&Array.isArray(existing.scopeSections)){
         const newSections=sections;
         if(newSections.length){
@@ -153,6 +180,7 @@ export function collect(results, option, now, sources, options=[option], {extrac
     // A different regional duplicate need not appear more than once.
     if(sources.some(s=>s.optionId===option.id&&s.excerpt===excerpt))continue;
     sources.push({
+      ...(catalog?{mixedCatalog:true}:{}),
       ...((local||transport)?{localIdentity:local||transport}:{}),
       id: 's' + (1+Math.max(0,...sources.map(s=>Number(/^s(\d+)$/.exec(s.id)?.[1]||0)))),
       optionId: option.id,

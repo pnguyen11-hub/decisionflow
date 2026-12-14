@@ -41,8 +41,9 @@ const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(s=>s.trim())
 function namedTable(lines,option,settings) {
   if(lines.length<3) return [];
   const headers=cells(lines[0]), indexes=headers.map((h,i)=>exactLabel(headingText(h),option,settings)?i:-1).filter(i=>i>0);
-  if(indexes.length!==1||!/^\s*\|?[ :|-]+\|?\s*$/.test(lines[1])) return [];
-  return lines.slice(2).filter(r=>cells(r).length===headers.length).map(row=>({text:lines[0]+'\n'+lines[1]+'\n'+row, column:indexes[0]}));
+  if(indexes.length!==1||cells(lines[1]).length!==headers.length||
+    !cells(lines[1]).every(x=>/^:?-+:?$/.test(x))||!headers.slice(1).every(Boolean))return [];
+  return lines.slice(2).filter(r=>cells(r).length===headers.length&&cells(r)[indexes[0]]).map(row=>({text:lines[0]+'\n'+lines[1]+'\n'+row, column:indexes[0]}));
 }
 
 export function namedRows(item,option,settings={}){
@@ -71,7 +72,10 @@ export function contentIdentity(item,option,settings={}) {
     matched(headingText(l),option,settings)&&!endSection.test(headingText(l))) ||
     lines.some((l,i)=>l.trim().startsWith('|')&&i+1<lines.length&&
       namedTable([l.trim(),lines[i+1].trim(),lines[i+2]?.trim()||''],option,settings).length>0);
-  if(root&&otherModel(headingText(root),option.name)&&!scoped)return {ok:false,reason:'Page heading identifies a different model or variant'};
+  const namedComparison=root&&comparisons.test(root)&&mentioned(root,option,settings)&&
+    lines.some(l=>!l.startsWith('#')&&l.split(/(?<=[.!?])\s+/).some(q=>
+      mentioned(q,option,settings)&&!otherModel(q,option.name)&&!comparisons.test(q)));
+  if(root&&otherModel(headingText(root),option.name)&&!scoped&&!namedComparison)return {ok:false,reason:'Page heading identifies a different model or variant'};
   if(root&&!mentioned(headingText(root),option,settings)&&!matched(headingText(root),option,settings)&&!scoped)
     return {ok:false,reason:'Page heading does not identify the requested option'};
   if(extracted&&!root&&!scoped&&!lines.slice(0,12).some(l=>!endSection.test(headingText(l))&&
@@ -85,7 +89,7 @@ export function scopeSource(item,option,options=[option],settings={}) {
   const title=item.title||'';
   const rowSections=settings.allowNamedRows?namedRows(item,option,settings):[];
   if(!mentioned(title,option,settings) && !matched(title,option,settings)) return rowSections.map(r=>({heading:'',anchor:'',...r}));
-  const singleTitle=matched(title,option,settings)&&!foreign(title,option,options);
+  const singleTitle=matched(title,option,settings)&&!foreign(title,option,options)&&!comparisons.test(title);
   if(/\b(?:case|cover|protector|accessories|replacement battery)\s+(?:for|compatible with)\b/i.test(title)) return [];
   const raw=typeof item.raw_content==='string'&&item.raw_content.trim()?item.raw_content:item.content;
   if(typeof raw!=='string'||injection.test(raw)) return [];
@@ -108,7 +112,7 @@ export function scopeSource(item,option,options=[option],settings={}) {
   let heading='', anchor='', active=single?'single':'unknown', blocked=false, blockedDepth=0, current=[], targetInSection=false;
   const append=(text,more={})=>{
     if(!text.trim() || noise.test(text.trim()) || injection.test(text)) return;
-    sections.push({heading,anchor,text:text.trim(),...more});
+    sections.push({heading,anchor:anchor===heading?'':anchor,text:text.trim(),...more});
   };
   const flush=()=>{
     if(!current.length) return;
@@ -122,7 +126,7 @@ export function scopeSource(item,option,options=[option],settings={}) {
       for(const paragraph of text.split(/\n\s*\n/)) {
         if(!paragraph.trim()||paragraph.includes('|')) continue;
         // In otherwise mixed articles, require the option in the same sentence.
-        for(const q of paragraph.split(/(?<=[.!?])\s+/)){
+        for(const q of paragraph.split(/(?<=[.!?])\s+|\n+/)){
           if(mentioned(q,option,settings)&&!foreign(q,option,options)&&!comparisons.test(q)&&!noise.test(q)) append(q);
         }
       }
@@ -133,17 +137,24 @@ export function scopeSource(item,option,options=[option],settings={}) {
     if(!t){if(current.length)current.push('');continue;}
     if(noise.test(t)||/^\s*[-*]?\s*\[!\[/.test(t)||/^\s*(?:\d+\.\s*)?\[[^\]]+\]\([^)]*\)\s*(?:[|›»>].*)?$/.test(t)) continue;
     if(t.startsWith('|')){
+      const method=current.filter(l=>l.trim()).at(-1)?.trim();
+      const explicitMethod=settings.review&&method&&/^(?:Method|Test conditions|Test setup):\s+\S/i.test(method)&&
+        !foreign(method,option,options)&&!comparisons.test(method)&&method.length<=240;
       flush();const table=[t];
       while(i+1<lines.length&&lines[i+1].trim().startsWith('|'))table.push(lines[++i].trim());
       if(!blocked&&!/advertis|accessor|related products|sponsored/i.test(heading))
-        for(const row of namedTable(table,option,settings))append(row.text,{column:row.column});
+        for(const row of namedTable(table,option,settings)){
+          // Keep the table's own immediately preceding protocol with the
+          // original header and row. Do not inherit an unrelated page method.
+          append(row.text,{column:row.column,...(explicitMethod?{anchor:method,testMethod:true}:{})});
+        }
       if(blocked)continue;
       // Keep ordinary two-column tables intact only in an identified scope.
       if(['single','target','shared'].includes(active)&&table.every(r=>cells(r).length===2)&&!foreign(table.join('\n'),option,options))append(table.join('\n'));
       continue;
     }
     const md=t.match(/^(#{1,6})\s+/), exact=modelLabel(t,option,options,settings);
-    const label=exact && (md||/^\*\*[^*]+\*\*$/.test(t)||exactLabel(h,option,settings)||options.some(o=>cleanName(h)===cleanName(o.name))||/^[\w ]+\d+[a-z]?(?:\s+(?:plus|pro|max|mini|ultra))*$/i.test(h));
+    const label=exact && (md||/^\*\*[^*]+\*\*$/.test(t)||exactLabel(h,option,settings)||options.some(o=>cleanName(h)===cleanName(o.name))||/^[\w ]+\d+[a-z]?(?:\s+(?:plus|pro|max|mini|ultra|air))*$/i.test(h));
     const plain=(plainSection.test(h)||titleLine(t,h,lines[i-1],lines[i+1])) && !(/^\*\*/.test(t)&&/^(?:video playback|audio playback|weight)\s*:?$/i.test(h));
     if(md||plain||label||/^\*\*(?:both|all) (?:models|options|plans|products|versions)\*\*$/i.test(t)){
       flush();
@@ -185,7 +196,7 @@ export function scopeSource(item,option,options=[option],settings={}) {
     if(foreign(t,option,options)){flush();if(active!=='other'){
       for(const q of t.split(/(?<=[.!?])\s+/))
         if(mentioned(q,option,settings)&&!foreign(q,option,options)&&!comparisons.test(q))append(q);
-      if(active==='single')active='unknown';
+      if(active==='single'||active==='target')active='unknown';
     } continue;}
     current.push(line);
   }

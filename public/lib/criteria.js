@@ -146,7 +146,8 @@ export function addPriority(settings,label,group='personal'){
     Object.values(settings.customPriorities).some(p=>p.label.toLowerCase()===label.toLowerCase()))return null;
   let n=1;while(Object.hasOwn(settings.customPriorities,'custom-'+n))n++;
   const key='custom-'+n;
-  settings.customPriorities[key]={label,group,ratings:{}};
+  // A removed suggestion's key can be reused for a personal priority.
+  settings.customPriorities[key]={label,group,ratings:{},manual:true};
   settings.weights[key]=3;
   return key;
 }
@@ -171,6 +172,13 @@ export function requiresBasis(r,k,s={}){
 }
 export function matchingBasis(r,s,k,options=r.options){
   if(requiresBasis(r,k,s)&&!s.comparable?.[k])return false;
+  // Confirming totals cannot bypass conflicting configurations or grades.
+  if(k==='total'&&r.rows?.price&&!mixedDecision(r).combinedCosts&&
+    !matchingBasis(r,{...s,comparable:{...s.comparable,price:true}},'price',options))return false;
+  if(r.profile==='housing'&&['rent','total'].includes(k)&&r.mode!=='demo'){
+    const leases=options.filter(o=>!Number.isFinite(s.assumedPrices?.[o.id])).map(o=>r.rows.lease?.[o.id]);
+    if(leases.some(c=>c?.status==='Conflict')||new Set(leases.map(c=>c?.value).filter(Number.isFinite)).size>1)return false;
+  }
   if(k==='price'){
     if(r.profile==='laptop'&&options.some(o=>Number.isFinite(s.assumedPrices?.[o.id]))){
       const configurations=options.map(o=>Number.isFinite(s.assumedPrices?.[o.id])?(s.scenarioHardwareConfirmed?.[o.id]?s.scenarioHardware?.[o.id]:null):r.rows.price?.[o.id]?.purchaseConfiguration);

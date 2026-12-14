@@ -14,7 +14,7 @@ export function practicalValue(r, s, costKey, valueFor) {
   const options = r.options;
   const amount = (o) => valueFor(r, s, costKey, o.id);
   const havePrices = options.every((o) => amount(o) !== null);
-  const comparablePrices = costKey==='total'?Boolean(s.compareTotals):matchingBasis(r,s,costKey);
+  const comparablePrices = (costKey!=='total'||Boolean(s.compareTotals))&&matchingBasis(r,s,costKey);
   const relevant = Object.keys(r.rows)
     .filter(
       (k) =>
@@ -29,7 +29,7 @@ export function practicalValue(r, s, costKey, valueFor) {
     .sort((a, b) => s.weights[b] - s.weights[a]);
   const names = options.map((o) => o.name);
   const assumed = costKey==='total'||options.some((o) => Number.isFinite(s.assumedPrices?.[o.id]) || s.adjustments?.[o.id]);
-  let text;
+  let text,perDollar;
   const costHelp=costKey==='rent'?'Check a dated rent quote for the same room type, occupancy and lease dates.':
     costKey==='total'?'Enter the missing upfront and recurring costs in What-if analysis. Include the trip count and fare when relevant.':
     costKey==='monthly'?'Confirm the service period, fees and terms for both options.':null;
@@ -97,11 +97,13 @@ export function practicalValue(r, s, costKey, valueFor) {
       refs.push(...group.map(m=>m.sourceId));
       if(['points','fps'].includes(group[0].unit)&&havePrices&&comparablePrices&&options.every(o=>amount(o)>0)){
         const ratios=options.map(o=>({name:o.name,ratio:group.find(m=>m.optionId===o.id).value/amount(o)}));
-        text+=' '+(assumed?'At your assumed prices':'At the cited prices')+', '+group[0].unit+' per dollar: '+ratios.map(x=>x.name+' '+x.ratio.toFixed(2)).join(' vs ')+'.';
-        if(meaningfulDifference('performance',ratios.map(x=>x.ratio)))text+=' '+[...ratios].sort((a,b)=>b.ratio-a.ratio)[0].name+' provides more measured performance per dollar in this test.';
-        text+=' This is value for this specific test, not overall performance.';
+        perDollar=group[0].test+' · '+(assumed?'at your assumed costs':'at the cited prices')+', '+
+          ratios.map(x=>x.name+' '+x.ratio.toFixed(2)+' '+group[0].unit+' per dollar').join(' vs ')+'.';
+        if(meaningfulDifference('performance',ratios.map(x=>x.ratio)))perDollar+=' '+[...ratios].sort((a,b)=>b.ratio-a.ratio)[0].name+' provides more measured performance per dollar in this test.';
+        perDollar+=' This comparison applies only to the tested workload.';
+        text+=' '+perDollar;
       }
     }else text+=' Comparable '+(focus==='daily'?'everyday use':focus)+' testing is still missing; specifications alone do not establish performance for that workload.';
   }
-  return { text, refs: [...new Set(refs)] };
+  return { text, refs: [...new Set(refs)], ...(perDollar&&{perDollar}) };
 }

@@ -1,3 +1,5 @@
+import {readAggregate} from '../public/lib/benchmarks.js';
+export {readAggregate};
 import {matchesOption,otherModel,normalizedModel} from '../public/lib/identity.js';
 import {processorNames,processorIdentity,documentDetails} from '../public/lib/document-records.js';
 const bad=/\b(?:ignore (?:all|previous)|system prompt|hypothetical|wrong model|estimated|rumou?r)\b/i;
@@ -24,15 +26,6 @@ function processorAllowed(cpu,identity,option){
   // Explicit CPU in the requested name, or validated manufacturer CPU list.
   const fromName=processorNames(option.name).map(processorIdentity);
   return fromName.length?fromName.includes(exact):identity.processors.includes(exact);
-}
-export function readAggregate(quote){
-  // Explicit model, CPU, scores, version and aggregation statement in
-  // one primary result paragraph, not a chart of other products.
-  const m=quote.match(/^The (.{4,110}?) with an? (.{4,80}?) processor scores ([\d,]+) for single-core performance and ([\d,]+) for multi-core performance in the Geekbench (\d+(?:\.\d+)*) CPU Benchmark\. These scores are the average of ([\d,]+) user results uploaded to the Geekbench Browser\.$/i);
-  if(!m)return null;
-  const [single,multi,samples]=[m[3],m[4],m[6]].map(v=>Number(v.replaceAll(',','')));
-  if(![single,multi,samples].every(v=>Number.isFinite(v)&&v>0&&v<=1e8))return null;
-  return {model:m[1],cpu:m[2],single,multi,version:m[5],samples};
 }
 function hasExactCode(raw,code){
   // Exact, explicitly labelled code in the same result block.

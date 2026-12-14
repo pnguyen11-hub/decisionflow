@@ -1,9 +1,9 @@
-import {offerMeetsTarget} from './research-plan.js';
+import {offerMeetsTarget,storageSizes} from './research-plan.js';
 import {hardwareSection,hardwareTiers} from './hardware.js';
 import {parseDocumentRecord,documentDetails} from './document-records.js';
-import {tableValue,rowRecordField} from './spec-tables.js';
+import {tableValue,rowRecordField,optionColumn} from './spec-tables.js';
 import { blocks, fieldValue, storageChoices } from './grounding.js';
-import { otherModel, normalizedModel } from './identity.js';
+import { otherModel, normalizedModel, mentionsOption, mixedCatalog } from './identity.js';
 import { electronicOfferSource,retailOffer } from './offers.js';
 import {
   criteriaFor, iPhoneModelsIn
@@ -23,7 +23,8 @@ const patterns = {
   capacity: ['(?:base|standard|starting) (?:internal )?(?:storage|capacity)[: ]+'+number+'\\s*GB'],
   camera: ['(?:main|primary) (?:rear )?camera[: ]+'+number+'\\s*MP',
     number+'\\s*MP (?:Fusion )?Main: \\d+(?:\\.\\d+)? mm'],
-  listening: ['listening time (?:with ANC on|with active noise cancellation on)[: ]+(?:up to )?'+number+' hours?'],
+  listening: ['listening time with (?:ANC|active noise cancellation) on[: ]+(?:up to )?'+number+' hours?',
+    'listening time[: ]+(?:up to )?'+number+' hours? with (?:ANC|active noise cancellation) on'],
   refresh: ['native (?:panel )?refresh rate[: ]+'+number+'\\s*Hz'],
   runtime: ['typical battery life[: ]+'+number+' hours?'],
   rent: ['(?:monthly (?:base )?rent|base rent)[: ]+' + usd + number +
@@ -79,25 +80,44 @@ const manufacturerOnly=['web','video','playback','streamed','listening','runtime
 const trusted=['Official','Provided website','Marketplace','User document','Sample listing'];
 const cells=line=>line.replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
 
+// Research revisits the same long passages after each result. Cache only
+// tokenization of an unchanged section, never a claim or validation outcome.
+const parsedSections=new WeakMap();
+function fields(section){
+  let parsed=parsedSections.get(section);
+  if(parsed?.text!==section.text){
+    parsed={text:section.text,quotes:new Set([...statements(section.text),...blocks(section.text)])};
+    parsedSections.set(section,parsed);
+  }
+  return parsed.quotes;
+}
+function attributed(src,quote){
+  if(!mixedCatalog(src))return true;
+  // A title or heading on another line cannot establish ownership. Named
+  // table columns and rows still require their full structural checks below.
+  if(!quote.includes('\n')&&mentionsOption(quote,src.model)&&!otherModel(quote,src.model))return true;
+  const part=scopeForQuote(src,quote);
+  return !!part && part.text===quote && !!(part.rowRecord || part.column&&optionColumn(src,part));
+}
 export function sourceQuotes(src) {
-  if(!Array.isArray(src.scopeSections)) return [...new Set([...statements(src.excerpt),...blocks(src.excerpt)])];
+  if(!Array.isArray(src.scopeSections)) return [...new Set([...statements(src.excerpt),...blocks(src.excerpt)])].filter(q=>attributed(src,q));
   const quotes=[];
   for(const s of src.scopeSections) {
     if(s.column||s.rowRecord||s.documentRecord) {quotes.push(s.text);continue;}
-    if(electronicOfferSource(src)&&retailOffer(sectionCitation(s),src))quotes.push(sectionCitation(s));
     const section=sectionCitation(s);
-    quotes.push(...statements(s.text),...blocks(s.text));
+    if(/USD|US\$|\$/i.test(section)&&electronicOfferSource(src)&&retailOffer(section,src))quotes.push(section);
+    quotes.push(...fields(s));
     if(/^(?:capacity|(?:internal )?storage(?: options)?|memory|system memory|RAM|SSD|weight|video playback(?: \(streamed\))?|display size|monthly rent)$/i.test(headerText(s.heading))&&section.length<=600) quotes.push(section);
     // A two-column field/value table preserves both the field and its unit.
     for(const line of s.text.split('\n')) if(line.startsWith('|')&&cells(line).length===2) quotes.push(line);
   }
-  return [...new Set(quotes)].filter(q=>(q.length<=900 || q.length<=2300&&src.scopeSections.some(p=>p.documentRecord&&p.text===q)) && src.excerpt.includes(q));
+  return [...new Set(quotes)].filter(q=>(q.length<=900 || q.length<=2300&&src.scopeSections.some(p=>p.documentRecord&&p.text===q)) && src.excerpt.includes(q)&&attributed(src,q));
 }
 export function scopeForQuote(src,quote) {
   if(!Array.isArray(src?.scopeSections)) return null;
   return src.scopeSections.find(s=>(s.documentRecord||s.rowRecord)&&s.text===quote)||src.scopeSections.find(s=>sectionCitation(s)===quote || (
     (s.column||s.rowRecord||s.documentRecord)?s.text===quote:s.text.includes(quote)&&
-    (statements(s.text).includes(quote)||blocks(s.text).includes(quote))
+    fields(s).has(quote)
   ));
 }
 export function scopedStorage(src,quote) {
@@ -106,6 +126,27 @@ export function scopedStorage(src,quote) {
   const lines=s.text.split('\n').map(x=>x.replace(/^[-*\s]+/,'').replace(/\*/g,'').trim()).filter(Boolean);
   if(!lines.length||!lines.every(x=>/^\d+(?:\.\d+)?\s*(?:GB|TB)$/i.test(x)))return [];
   return storageChoices('Capacity: '+lines.join(', '));
+}
+// A shared capacity is a search target, never proof of stock or price.
+// Re-read each official list before suggesting a specific size on reopen.
+export function sharedCapacities(options,rows,sources){
+  if(options.length!==2)return [];
+  const lists=options.map(o=>{
+    const cell=rows.capacity?.[o.id];
+    if(cell?.status!=='Strong'||!Number.isFinite(cell.value))return [];
+    const official=sources.filter(s=>s.optionId===o.id&&s.model===o.name&&s.category==='Official'&&!s.localIdentity?.contextOnly);
+    const base=cell.claims?.find(c=>c.key==='capacity'&&c.optionId===o.id&&c.value===cell.value&&validateClaim(c,official));
+    if(!base)return [];
+    for(const c of cell.configurationClaims||[]){
+      const src=official.find(s=>s.id===c.sourceId&&s.excerpt?.includes(c.quote));
+      if(!src||!attributed(src,c.quote))continue;
+      const scoped=scopedStorage(src,c.quote);
+      const sizes=scoped.length?scoped:storageChoices(c.quote);
+      if(sizes.includes(base.value)&&JSON.stringify(sizes)===JSON.stringify(cell.configurations))return sizes;
+    }
+    return [base.value];
+  });
+  return storageSizes.filter(size=>lists.every(list=>list.includes(size)));
 }
 function scopedValue(key,quote,src,proposed=false) {
   const s=scopeForQuote(src,quote);
@@ -131,13 +172,9 @@ function scopedValue(key,quote,src,proposed=false) {
   }
   if(s.column) {
     if(key==='price'&&electronicOfferSource(src))return null;
-    const [header,separator,row,...rest]=quote.split('\n');
-    if(rest.length||!separator||!row) return null;
-    const headings=cells(header), values=cells(row);
-    const names=[src.model,...(src.category==='Official'?src.identityNames||[]:[])].map(normalizedModel);
-    if(headings.length!==values.length||!names.includes(normalizedModel(headings[s.column]||''))||
-      headings.filter(h=>names.includes(normalizedModel(h))).length!==1) return null;
-    const label=values[0],value=values[s.column];
+    const selected=optionColumn(src,s);
+    if(!selected||quote!==s.text)return null;
+    const {label,value}=selected;
     if(badClaim.test(label+' '+value)||otherModel(label+' '+value,src.model))return null;
     const field=label+': '+value;
     return fieldValue(key,field,src.category==='Official',readValue,proposed) ??
@@ -171,6 +208,7 @@ export function validateClaim(candidate, sources) {
   if (src?.localIdentity?.contextOnly) return false;
   if (!src || typeof candidate.quote !== 'string' || !candidate.quote || !src.excerpt.includes(candidate.quote) ||
       !Number.isFinite(candidate.value) || (strictlyPositive.has(candidate.key)&&candidate.value<=0)) return false;
+  if(!attributed(src,candidate.quote))return false;
   if(Array.isArray(src.scopeSections)){
     const scope=scopeForQuote(src,candidate.quote);
     if(!scope)return false;
@@ -204,13 +242,18 @@ export function validateClaim(candidate, sources) {
 }
 
 export function supportedValue(key,quote,src,proposed=false) {
+  if(src.localIdentity?.contextOnly||!/\d/.test(quote))return null;
+  if(src.category==='Marketplace'&&!['price','rent','area','deposit','monthly','lease'].includes(key))return null;
+  if(manufacturerOnly.includes(key)&&src.category!=='Official'&&!/\bmanufacturer claims?\b/i.test(quote))return null;
+  if(!trusted.includes(src.category)&&!src.specRows?.includes(quote)&&!quote.startsWith('|'))return null;
+  if(['price','monthly','rent','trip','upfront','deposit'].includes(key)&&!/USD|US\$|\$/i.test(quote))return null;
   const value=Array.isArray(src.scopeSections)?scopedValue(key,quote,src,proposed):
     src.specRows?.includes(quote)?tableValue(key,quote):fieldValue(key,quote,src.category==='Official',readValue,proposed);
   const candidate={key,quote,value,optionId:src.optionId,sourceId:src.id,
     table:!!(src.specRows?.includes(quote)||quote.startsWith('|')),extracted:proposed};
   return value!==null&&validateClaim(candidate,[src])?value:null;
 }
-function freshPriceClaim(c,s,now) {
+export function freshPriceClaim(c,s,now) {
   if(!s)return false;
   const date=s.published||s.offerObservation?.quotes?.includes(c.quote)&&s.offerObservation.retrieved;
   const elapsed=Date.parse(now)-Date.parse(date);
@@ -238,12 +281,13 @@ function commonPriceBasis(options,sources,now,interests){
 }
 export function evaluate(options, profile, sources, now, extracted=[],interests={}) {
   const rows = {},commonBasis=commonPriceBasis(options,sources,now,interests);
+  const quotes=new Map(sources.map(s=>[s,new Set([...(s.specRows||[]).filter(q=>attributed(s,q)),...sourceQuotes(s)])]));
   for (const key of criteriaFor(profile,options.map(o=>o.name))) {
     rows[key] = {};
     for (const option of options) {
       const claims = [];
       for (const s of sources.filter(s => s.optionId === option.id)) {
-        for (const quote of new Set([...(s.specRows||[]),...sourceQuotes(s)])) {
+        for (const quote of quotes.get(s)) {
           const value=supportedValue(key,quote,s);
           if(value===null)continue;
           claims.push({key,optionId:option.id,sourceId:s.id,quote,value,
@@ -273,14 +317,19 @@ export function evaluate(options, profile, sources, now, extracted=[],interests=
       }
       const qualified=key==='price'?claims.map(c=>({claim:c,offer:retailOffer(c.quote,sources.find(s=>s.id===c.sourceId))})).filter(x=>x.offer):[];
       let alternateOffers=0;
+      let alternatives=[];
       if(qualified.length){
         const fresh=qualified.filter(x=>freshPriceClaim(x.claim,sources.find(s=>s.id===x.claim.sourceId),now));
         if(fresh.length){
           const basis=commonBasis||[...fresh].sort((a,b)=>a.offer.value-b.offer.value||a.offer.basis.localeCompare(b.offer.basis))[0].offer.basis;
           const same=fresh.filter(x=>x.offer.basis===basis);
           const selected=Math.min(...same.map(x=>x.offer.value));
-          const chosen=same.filter(x=>x.offer.value===selected);
+          // Separate sellers may legitimately quote different prices. A
+          // single listing contradicting itself is not a bargain.
+          const inconsistent=same.filter(x=>same.some(y=>x.claim.sourceId===y.claim.sourceId&&x.offer.value!==y.offer.value));
+          const chosen=inconsistent.length?inconsistent:same.filter(x=>x.offer.value===selected);
           alternateOffers=new Set(same.map(x=>x.claim.sourceId+'|'+x.offer.value)).size;
+          alternatives=fresh.filter(x=>!chosen.includes(x)).map(x=>({...x.claim,basis:x.offer.basis}));
           claims.splice(0,claims.length,...chosen.map(x=>x.claim));
         }
       }
@@ -322,7 +371,7 @@ export function evaluate(options, profile, sources, now, extracted=[],interests=
           if(sizes.length>1) configurationClaims.push({sourceId:claim.sourceId,quote:claim.quote,sizes});
         }
         for(const src of sources.filter(s=>s.optionId===option.id && s.category==='Official' && (s.scopeSections || !otherModel(s.excerpt,option.name)))) {
-          for(const quote of sourceQuotes(src)) {
+          for(const quote of quotes.get(src)) {
             if(!src.excerpt.includes(quote) || /ignore (all|previous)|outdated|wrong model|incorrect/i.test(src.scopeSections?scopeForQuote(src,quote)?.text||quote:src.excerpt)) continue;
             const scoped=scopedStorage(src,quote);
             const sizes=scoped.length?scoped:storageChoices(quote);
@@ -337,11 +386,12 @@ export function evaluate(options, profile, sources, now, extracted=[],interests=
           }
           for(const section of src.scopeSections||[]){
             const quote=sectionCitation(section);
-            if(!src.excerpt.includes(quote)||quote.length>900||badClaim.test(quote)||otherModel(quote,src.model))continue;
+            if(!src.excerpt.includes(quote)||quote.length>900||badClaim.test(quote)||otherModel(quote,src.model)||!attributed(src,quote))continue;
             const h=hardwareSection(key,section.heading,section.text);
             if(h?.configurations.length)configurationClaims.push({sourceId:src.id,quote,sizes:h.configurations});
           }
-          for(const quote of sourceQuotes(src).filter(q=>q.startsWith('|'))){
+          for(const quote of quotes.get(src)){
+            if(!quote.startsWith('|'))continue;
             const scope=scopeForQuote(src,quote);
             const row=cells(quote.split('\n').at(-1));const label=row[0];
             if(!scope||!new RegExp(key==='ram'?'^(?:memory|RAM|system memory)(?: options)?$':'^(?:storage|SSD|internal storage)(?: options)?$','i').test(label)||badClaim.test(quote))continue;
@@ -359,6 +409,7 @@ export function evaluate(options, profile, sources, now, extracted=[],interests=
         value,
         ...(key==='price'&&bases.size===1&&value!==null?{priceBasis:[...bases][0],priceCondition:qualified.find(x=>x.offer.basis===[...bases][0])?.offer.condition,priceConditionPreference:interests.purchaseCondition||'any',...(selectedOffer?.hardware?{purchaseConfiguration:selectedOffer.hardware}: {})}:{}),
         claims,
+        ...(alternatives.length?{alternatives}:{}),
         reason
       };
     }

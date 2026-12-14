@@ -1,6 +1,6 @@
 import {aiBudget} from '../lib/ai-budget.js';
-import { suggestedCriteria, criterionInfo, groups, criterionGroup } from "../lib/criteria.js";
-import { researchInterests, searchPlan, purchaseProfiles, purchaseConditions, purchaseTarget } from '../lib/research-plan.js';
+import {decisionPlan} from '../lib/decision-plan.js';
+import { researchInterests, searchPlan, planInterests, purchaseProfiles, purchaseConditions, purchaseTarget } from '../lib/research-plan.js';
 import { allowanceView } from './allowance.js';
 import {
   html,
@@ -71,6 +71,7 @@ export function comparison(onReport, old,siteKey) {
     limits: old?.decisionLimits?.limits||{},
     purchaseTarget:Object.fromEntries(Object.entries(old?.decisionLimits?.limits||{}).filter(([k,v])=>['ram','ssd'].includes(k)&&v.operator==='min').map(([k,v])=>[k,v.value])),
     purchaseCondition: purchaseConditions.includes(old?.insightInterests?.purchaseCondition)?old.insightInterests.purchaseCondition:'any',
+    situation:old?.decisionPlan?.situation||"",
     weights: {}
   };
   let options, reading = false,
@@ -185,7 +186,7 @@ export function comparison(onReport, old,siteKey) {
   function second() {
     identity('Set your priorities');
     mount(main,
-      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Use preferences for goals like value for money. Only put limits you must meet under deal-breakers.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences"><summary>Adjust suggested research priorities <small>Optional</small></summary><div id="suggestion-controls"></div><small>These priorities guide your comparison. You can add other personal priorities and strict limits in your report.</small></details><div id="purchase-condition"><label>Purchase condition<select name="purchaseCondition">${[['any','Any matching condition (no preference)'],['new','New only'],['refurbished','Refurbished only'],['used','Used / pre-owned only']].map(([value,label])=>html`<option value="${value}" ${draft.purchaseCondition===value?'selected':''}>${label}</option>`)}</select></label><small>Prices are for matching configurations and conditions in the U.S. market (USD). No inferred location or private notes are shared.</small></div><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, preferences and research instructions<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers only (each option must pass)<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><div id="hardware-target"><label>Minimum RAM (GB)<input name="minimumRam" type="number" min="1" max="512" step="1" value="${draft.purchaseTarget.ram??''}"></label><label>Minimum SSD storage (GB)<input name="minimumSSD" type="number" min="1" max="16000" step="1" value="${draft.purchaseTarget.ssd??''}"></label><small>${demo?'Use these limits to check your options.':'Only hardware sizes are shared with search. Your budget stays here.'}</small></div><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details>${demo?html`<p>Live research is unavailable here. Online comparisons require two options. Explore the <a href="#archive">saved report</a> or compare manually. Files and notes stay in this browser. Saved reports may be visible to others using this browser profile.</p><input type="hidden" name="method" value="documents"><input type="hidden" name="code">`:html`<fieldset class="modebox"><legend>${operator?'Research method':'Research and privacy'}</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names, public website hints, selected purchase condition, requested hardware sizes and broad research topics. Workers AI checks public source text. Your files, budget and personal notes stay here.</p><div ${operator?'':'hidden'}><label class="radio"><input type="radio" name="method" value="replay"> Rebuild from saved searches · zero provider calls</label><label class="radio"><input type="radio" name="method" value="retry-analysis"> Retry Workers AI with saved searches · zero Tavily credits</label></div><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${web||draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Compare manually without searching</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset>`}<p id="estimate" aria-live="polite"></p><button type="button" class="button primary" id="run">${demo?'Build comparison →':'Research these options →'}</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${operator&&privateState==='connected'?allowanceBox:''}</div>`
+      html`<div class="wrap narrow page">${preamble(2,'What matters to you?','Use preferences for goals like value for money. Only put limits you must meet under deal-breakers.')}<button id="back" class="quiet">← Edit options</button><div class="optionchips">${options.map(o=>html`<span>${o.name}</span>`)}</div>${options.some(o=>ambiguous(o.name))?html`<p class="notice">Add the MacBook display size and chip for an exact match. Research skips models that are still unclear.</p>`:''}<form><label>Decision type<select name="profile">${Object.keys(profileLabels).map(k=>html`<option value="${k}" ${k===draft.profile?'selected':''}>${profileLabels[k]}</option>`)}</select></label><p class="hint" id="criteria"></p><details class="preferences"><summary>Adjust suggested research priorities <small>Optional</small></summary><div id="suggestion-controls"></div><small>These priorities guide your comparison. You can add other personal priorities and strict limits in your report.</small></details><div id="purchase-condition"><label>Purchase decision (optional)<select name="situation">${[['','Use my description'],['buy','Buying'],['upgrade','Considering an upgrade'],['keep','Keeping what I own or replacing it']].map(([id,label])=>html`<option value="${id}" ${draft.situation===id?'selected':''}>${label}</option>`)}</select></label><label>Purchase condition<select name="purchaseCondition">${[['any','Any matching condition (no preference)'],['new','New only'],['refurbished','Refurbished only'],['used','Used / pre-owned only']].map(([value,label])=>html`<option value="${value}" ${draft.purchaseCondition===value?'selected':''}>${label}</option>`)}</select></label><small>Prices are for matching configurations and conditions in the U.S. market (USD). No inferred location or private notes are shared.</small></div><details class="preferences" ${draft.context||draft.requirements?'open':''}><summary>Personal goals and limits <small>Optional</small></summary><label>Intended use, preferences and research instructions<textarea name="context" rows="2" maxlength="600">${draft.context}</textarea></label><label>Deal-breakers only (each option must pass)<textarea name="requirements" rows="2" maxlength="350">${draft.requirements}</textarea></label><label>Maximum budget (USD)<input name="budget" type="number" min="0" max="10000000" step=".01" value="${draft.budget}"></label><small id="budget-basis"></small><div id="hardware-target"><label>Minimum RAM (GB)<input name="minimumRam" type="number" min="1" max="512" step="1" value="${draft.purchaseTarget.ram??''}"></label><label>Minimum SSD storage (GB)<input name="minimumSSD" type="number" min="1" max="16000" step="1" value="${draft.purchaseTarget.ssd??''}"></label><small>${demo?'Use these limits to check your options.':'Only hardware sizes are shared with search. Your budget stays here.'}</small></div><label class="check"><input type="checkbox" name="sensitive" ${draft.sensitive?'checked':''}> This involves a medical, legal, financial, or other high-stakes decision.</label></details>${demo?html`<p>Live research is unavailable here. Online comparisons require two options. Explore the <a href="#archive">saved report</a> or compare manually. Files and notes stay in this browser. Saved reports may be visible to others using this browser profile.</p><input type="hidden" name="method" value="documents"><input type="hidden" name="code">`:html`<fieldset class="modebox"><legend>${operator?'Research method':'Research and privacy'}</legend><label class="radio" id="reuse-label" hidden><input type="radio" name="method" value="reuse"><span></span></label><label class="radio"><input type="radio" name="method" value="live" checked> Automatic web research</label><p class="hint">Tavily receives option names, public website hints, selected purchase condition, requested hardware sizes and broad research topics. Workers AI checks public source text. Your files, budget and personal notes stay here.</p><div ${operator?'':'hidden'}><label class="radio"><input type="radio" name="method" value="replay"> Rebuild from saved searches · zero provider calls</label><label class="radio"><input type="radio" name="method" value="retry-analysis"> Retry Workers AI with saved searches · zero Tavily credits</label></div><label id="codebox">Private access code<input type="password" name="code" autocomplete="off" maxlength="500"></label>${web||draft.options.some(o=>o.notes.trim())?html`<label class="radio"><input type="radio" name="method" value="documents"> Compare manually without searching</label><p class="hint">Build a report from the notes you added. This uses no search credits.</p>`:''}</fieldset>`}<p id="estimate" aria-live="polite"></p><button type="button" class="button primary" id="run">${demo?'Build comparison →':'Research these options →'}</button><div id="progress" role="status"></div><p class="error" role="alert"></p></form>${operator&&privateState==='connected'?allowanceBox:''}</div>`
       );
     wireAllowance();
     const form = main.querySelector('form'),
@@ -194,7 +195,7 @@ export function comparison(onReport, old,siteKey) {
 
     function sync() {
       draft.sensitive = els.sensitive.checked;
-      for (const k of ['context', 'requirements', 'budget', 'profile','purchaseCondition']) draft[k] = els[k].value;
+      for (const k of ['context', 'requirements', 'budget', 'profile','purchaseCondition','situation']) draft[k] = els[k].value;
       draft.purchaseTarget=purchaseTarget({ram:Number(els.minimumRam.value),ssd:Number(els.minimumSSD.value)},draft.profile);
       for(const k of ['ram','ssd'])if(draft.profile==='laptop'&&draft.limits[k]?.operator==='min'&&!draft.purchaseTarget[k])delete draft.limits[k];
     }
@@ -203,21 +204,28 @@ export function comparison(onReport, old,siteKey) {
     els.profile.disabled=fixedProfile;
     if(localMessage)form.querySelector('.error').textContent=localMessage;
     let cached, manualProfile=false;
-    const candidateReport=()=>({options,profile:els.profile.value,context:els.context.value});
     function suggestions(){
-      const plan=suggestedCriteria(candidateReport());
-      for(const [key,w] of Object.entries(draft.weights))if(Object.hasOwn(plan.weights,key)||key==='performance')plan.weights[key]=w;
-      return plan;
+      const limits={};
+      for(const key of ['ram','ssd']){
+        const input=key==='ram'?els.minimumRam:els.minimumSSD;
+        if(els.profile.value==='laptop'&&input.value)limits[key]={operator:'min',value:Number(input.value)};
+      }
+      return decisionPlan({options,profile:els.profile.value,context:els.context.value,
+        requirements:els.requirements.value,situation:els.situation.value,
+        decisionLimits:{budget:els.budget.value===''?null:Number(els.budget.value),limits}},draft.weights);
     }
     function updateSuggestions(renderControls=true){
       const plan=suggestions();
+      const sorted=[...plan.factors].sort((a,b)=>b.weight-a.weight);
       if(renderControls){
-        const choices=Object.keys(plan.weights).filter(k=>!k.startsWith('custom-')&&criterionInfo(k,plan)?.direction);
-        mount(form.querySelector('#suggestion-controls'),html`${choices.map(k=>html`<div class="control"><label for="suggested-weight-${k}">${criterionInfo(k,plan).label} <output id="suggested-${k}">${plan.weights[k]}</output></label><input id="suggested-weight-${k}" type="range" min="0" max="5" step="1" value="${plan.weights[k]}" data-suggested-weight="${k}"></div>`)}`);
+        mount(form.querySelector('#suggestion-controls'),html`
+          <small>These are suggestions. 0 removes a priority. At 4 or 5, missing evidence can block a ranking. A comparable measurement can count in its own units. Personal judgments need your ratings.</small>
+          ${sorted.map(f=>html`<div class="control"><label for="suggested-weight-${f.key}">${f.label} <output id="suggested-${f.key}">${f.weight}</output></label><input id="suggested-weight-${f.key}" type="range" min="0" max="5" step="1" value="${f.weight}" data-suggested-weight="${f.key}" data-factor="${f.id}"><small>${f.pending?'Pending · ':''}${f.kind} · ${f.evidence}</small></div>`)}
+          ${plan.checks.map(c=>html`<p><b>${c.label}</b> · ${c.evidence}</p>`)}`);
       }
-      const keys=Object.keys(plan.weights).filter(k=>plan.weights[k]>0);
-      const groupNames=[...new Set(keys.map(k=>groups[criterionGroup(k,plan)]))];
-      form.querySelector('#criteria').textContent='Suggested priorities · '+groupNames.join(', ')+'. Adjust, add or remove these in your report.';
+      const active=sorted.filter(f=>f.weight>0);
+      const labels=active.slice(0,5).map(f=>f.label);
+      form.querySelector('#criteria').textContent=[plan.summary,...plan.checks.map(c=>c.label),labels.length?'Suggested priorities · '+labels.join(', ')+(active.length>5?' and '+(active.length-5)+' more':''):'No active preferences'].filter(Boolean).join('. ');
       form.querySelector('#budget-basis').textContent=plan.mixed.combinedCosts?'Compared with the confirmed total cost over your time horizon (set in What-if analysis).': ['housing','service','transport'].includes(els.profile.value)?'Compared with monthly rent or monthly cost.':'Compared with the purchase price.';
     }
 
@@ -244,19 +252,13 @@ export function comparison(onReport, old,siteKey) {
     }
     function selectedInterests(){
       const result=researchInterests([els.context.value,els.requirements.value].join(' '),els.budget.value);
+      result.essentialPrice=els.budget.value!=='';
       result.purchaseTarget=purchaseTarget({ram:Number(els.minimumRam.value),ssd:Number(els.minimumSSD.value)},els.profile.value);
       if(purchaseProfiles.has(els.profile.value)){
         result.purchaseCondition=els.purchaseCondition.value;
         if(result.purchaseCondition!=='any')result.price=true;
       }
-      const weights=suggestions().weights;
-      if(['price','rent','monthly','total'].some(k=>weights[k]>=4))result.price=true;
-      if(weights.performance>=4)result.review=true;
-      if(els.profile.value==='laptop'&&['batteryTest','web','video'].some(k=>weights[k]>=4)){result.battery=true;result.review=true;}
-      result.review=true;
-      result.owner=true;
-      result.price=true;
-      return result;
+      return planInterests(suggestions(),result,els.profile.value);
     }
     let widget;
     if(web&&!demo){
@@ -272,7 +274,7 @@ export function comparison(onReport, old,siteKey) {
         form.querySelector('#estimate').textContent=els.method.value==='live'&&!localMessage?'Free research · up to '+n+' search credits and '+budget.calls+' AI calls. Starts only when you click Research.':'No live research needed.';
         return;
       }
-      form.querySelector('#estimate').textContent = privateState === 'recovered' ? 'Maximum usage is 0 Tavily credits and 0 Workers AI calls, including readiness.' : els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily credits (basic searches and at most one selective basic Extract batch within the same limit) and '+budget.calls+' Workers AI calls at most (readiness, per-option extraction, insights). Estimated conservative ceiling: '+budget.neurons+' Neurons. Cached stages can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and '+budget.calls+' Workers AI calls (estimated ceiling '+budget.neurons+' Neurons). Completed stages are reused.' : 'Maximum cost: 0 credits and 0 AI calls.';
+      form.querySelector('#estimate').textContent = privateState === 'recovered' ? 'Maximum usage is 0 Tavily credits and 0 Workers AI calls, including readiness.' : els.method.value === 'live' && n ? 'Maximum cost for this run: ' + n + ' Tavily credits (basic searches and at most one selective basic Extract batch within the same limit) and '+budget.calls+' Workers AI calls at most (readiness, two evidence stages, one interpretation). Estimated conservative ceiling: '+budget.neurons+' Neurons. Cached stages can lower this.' : els.method.value==='retry-analysis' ? 'Maximum cost: 0 Tavily credits and '+budget.calls+' Workers AI calls (estimated ceiling '+budget.neurons+' Neurons). Completed stages are reused.' : 'Maximum cost: 0 credits and 0 AI calls.';
     }
     els.profile.onchange = () => { manualProfile=true; criteria(); estimate(); };
     criteria();
@@ -286,9 +288,10 @@ export function comparison(onReport, old,siteKey) {
     };
     form.oninput=e=>{
       if(e.target.dataset.suggestedWeight){
-        const key=e.target.dataset.suggestedWeight;draft.weights[key]=Number(e.target.value);
+        const key=e.target.dataset.suggestedWeight;draft.weights[e.target.dataset.factor]=Number(e.target.value);
         form.querySelector('#suggested-'+key).value=e.target.value;updateSuggestions(false);
       }
+      if([els.budget,els.requirements,els.minimumRam,els.minimumSSD,els.situation].includes(e.target))updateSuggestions();
       if(e.target===els.context){
         const inferred=profileForContext(options.map(o=>o.name),els.context.value);
         if(!manualProfile&&!fixedProfile&&els.profile.value!==inferred){
@@ -361,10 +364,7 @@ export function comparison(onReport, old,siteKey) {
             },
             body: JSON.stringify({
               action: researchAction, requestId: crypto.randomUUID(), options,
-              interests:{
-                ...selectedInterests(),
-                priorityKeys:Object.entries(suggestions().weights).filter(([k,w])=>w>=4&&Object.hasOwn(metrics,k)&&!['total','personal'].includes(k)).map(([k])=>k)
-              }, profile: draft.profile
+              interests:selectedInterests(), profile: draft.profile
             })
           });
           const raw = await readStream(resp, ev => {
@@ -380,8 +380,9 @@ export function comparison(onReport, old,siteKey) {
             sources: cached.sources.filter(src => src.category !== 'User document')
           }, draft);
         } else report = localReport(options, draft.profile, draft);
-        const settings = defaultSettings(report);
-        for(const [k,w] of Object.entries(draft.weights))if(Object.hasOwn(settings.weights,k)||k==='performance')settings.weights[k]=w;
+        const {weights,customPriorities,situation,summary,factors,checks}=suggestions();
+        report.decisionPlan={situation,summary,factors,checks};
+        const settings = {...defaultSettings(report),weights,customPriorities};
         if (draft.budget !== '') settings.budget = Number(draft.budget);
         if (form.isConnected) onReport(report, settings);
       } catch (err) {

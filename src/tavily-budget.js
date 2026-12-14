@@ -4,6 +4,16 @@ const problem = (message, status, details = {}) => Response.json({
   status
 });
 
+// A Basic request already reserved one credit. If the provider reports a
+// larger amount, account for the rest in the original UTC buckets even
+// though the operation stops. Never let a bad report cause a refund.
+export function countExcess(sql,{charged,credits}){
+  if(!Array.isArray(charged)||!Number.isFinite(credits)||credits<=1)return;
+  const extra=Math.min(Number.MAX_SAFE_INTEGER,Math.ceil(credits))-1;
+  for(const key of new Set(charged))if(/^[md][0-9-]+$/.test(key))
+    sql('UPDATE usage SET n=n+? WHERE bucket=?',extra,key);
+}
+
 export async function freeSearchBudget(config, count, call = fetch, snapshot = {}) {
   let response;
   try {
@@ -23,11 +33,13 @@ export async function freeSearchBudget(config, count, call = fetch, snapshot = {
     } = await response.json();
     const numeric = n => Number.isSafeInteger(n) && n >= 0;
     const noOverage = value => value === 0 || value === null;
-    if (!['researcher', 'free'].includes(String(account?.current_plan).toLowerCase()) ||
+    if (typeof account?.current_plan!=='string'||!['researcher', 'free'].includes(account.current_plan.toLowerCase()) ||
       !numeric(account.plan_usage) || !numeric(account.plan_limit) ||
       !noOverage(account.paygo_limit) || !noOverage(account.paygo_usage))
       return problem('Live research paused because the free Tavily allowance could not be confirmed.', 503);
-    if (key?.limit != null && (!numeric(key.limit) || !numeric(key.usage)))
+    // An explicit null means no separate key cap. A missing or unreadable
+    // key record cannot establish that the key still has sufficient credit.
+    if (!key || key.limit !== null && (!numeric(key.limit) || !numeric(key.usage)))
       return problem('The Tavily key allowance could not be confirmed. No search was started.', 503);
     snapshot.tavily = {
       label: 'Tavily account credits', limit: account.plan_limit,

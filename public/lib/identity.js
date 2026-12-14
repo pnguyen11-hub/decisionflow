@@ -5,12 +5,34 @@ const clean = (s) =>
     .normalize('NFKC')
     .replace(/[-_/]+/g, ' ')
     .replace(/\s+/g, ' ');
-const editions = '(?:\\s*(?:pro\\s*max|pro\\s*xl|plus|mini|ultra|pro|lite|max|xl|fe))?';
+const edition = '(?:pro\\s*max|pro\\s*xl|plus|mini|ultra|pro|lite|max|xl|fe|air)';
+const editions = '(?:\\s*'+edition+')?';
+const editionSuffix = new RegExp('^ '+edition+'\\b');
+// Flattened storefronts can lose product names between cards. Check the
+// original page before scoping, and recheck excerpts in older saved reports.
+export function multipleStartingPrices(text){
+  return typeof text==='string' && (text.match(/^[ \t*•#-]*(?:(?:starting +)?from|starts? at|starting at)[ \t\u00a0*]+(?:US\$|\$|USD +\$?)[ \t]*\d/gim)||[]).length>1;
+}
+const catalogChecks=new WeakMap();
+export function mixedCatalog(source){
+  if(source.mixedCatalog===true)return true;
+  if(!source.model||typeof source.excerpt!=='string')return false;
+  const prior=catalogChecks.get(source);
+  if(prior?.excerpt===source.excerpt)return prior.mixed;
+  const mixed=multipleStartingPrices(source.excerpt);
+  catalogChecks.set(source,{excerpt:source.excerpt,mixed});
+  return mixed;
+}
 const quoteRx = (s) => s.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, '\\$&');
 
 // Derive a family from the requested name so an unlisted brand can still have distinct generations.
 export function otherModel(text, name) {
   const requested = clean(name);
+  // Non-numeric product and plan names can have editions too. A contiguous
+  // variant suffix is different from a bare mention elsewhere on the page.
+  const full=normalizedModel(name);
+  if(full&&/^[a-z]/i.test(full)&&!/\d/.test(full)&&
+     new RegExp('\\b'+quoteRx(full)+' '+edition+'\\b').test(normalize(String(text||''))))return true;
   const variantText=s=>clean(s).replace(/[^a-z0-9]+/g,' ');
   const generation=variantText(name).match(/\b([a-z]+\d+[a-z]*)\s+gen(?:eration)?\s*(\d+)\b(?:\s+(amd|intel|arm|snapdragon))?/i);
   if(generation){
@@ -83,11 +105,11 @@ export function matchesOption(title, name) {
     const sizes = title.match(/\b(?:13|14|15|16)(?=.?(?:inch|["″]))/gi) || [];
     if (sizes.some((s) => !new RegExp('\\b' + s + '\\b').test(name))) return false;
   }
-  const editions = /\b(ultra|plus|mini|max|pro|premium|lite|fe)\b/gi;
+  const editionWords = /\b(ultra|plus|mini|max|pro|premium|lite|fe|air)\b/gi;
   if (
     !/\bmacbook\b/i.test(name) &&
     /iphone|pixel|galaxy|ipad|surface/i.test(name) &&
-    [...title.matchAll(editions)].some((m) => !new RegExp('\\b' + m[1] + '\\b', 'i').test(name))
+    [...title.matchAll(editionWords)].some((m) => !new RegExp('\\b' + m[1] + '\\b', 'i').test(name))
   )
     return false;
   return terms.length>0&&terms.every((t) => text.includes(' ' + t + ' '));
@@ -124,7 +146,7 @@ export function mentionsOption(text, name) {
   const normalized=normalize(String(text||''));
   for (const hit of normalized.matchAll(pattern)) {
     const rest=normalized.slice(hit.index+hit[0].length);
-    if (!/^ (?:pro max|pro xl|plus|mini|ultra|pro|lite|max|xl|fe)\b/.test(rest)) return true;
+    if (!editionSuffix.test(rest)) return true;
   }
   return false;
 }

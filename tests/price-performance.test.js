@@ -83,6 +83,28 @@ test('like-new is not new; unknown used grades do not qualify for automatic comp
   assert.equal(rows.price.o1.status,'Limited');
   assert.equal(defaultSettings({profile:'phone',options,rows}).comparable.price,undefined);
 });
+test('an unlocked device with a required service, activation or new line is not a standalone offer',()=>{
+  const o=options[0];
+  const amount=terms=>evaluate(options,'phone',sourcesFor([[o,offer(o,1,450,'New','128GB',terms)]]),
+    now,[],{purchaseCondition:'new'}).price[o.id].value;
+  for(const terms of ['Activation required','Requires activation','Requires a carrier contract',
+    'A new line is required','Carrier plan required','Activate today','Requires a data plan','With bill credits']){
+    assert.equal(amount(terms),null,terms);
+  }
+  assert.equal(amount('No activation required'),450);
+  assert.equal(amount('No carrier contract required'),450);
+  assert.equal(amount('No trade-in required'),450);
+  assert.equal(amount('No trade-in required. Activation required.'),null);
+  const compact=tail=>sourcesFor([[o,{...offer(o,1,450),raw_content:'# '+o.name+
+    '\nCurrent price: USD 450 Market: US In stock New unlocked 128 GB'+tail}]]);
+  for(const tail of ['. Activation required','\nTrade-in required','\nTwo-year contract','. With an eligible plan']){
+    const sources=compact(tail);
+    assert.equal(evaluate(options,'phone',sources,now).price.o1.value,null,tail);
+    const quote='Current price: USD 450 Market: US In stock New unlocked 128 GB';
+    assert.ok(!validateClaim({sourceId:sources[0].id,optionId:o.id,key:'price',quote,value:450},sources));
+  }
+  assert.equal(evaluate(options,'phone',compact('. No activation required'),now).price.o1.value,450);
+});
 function review(o,id,type='Geekbench 6.3.0 single-core',number=2600,unit='points',method='iOS 18.3 default performance mode',host='www.pcmag.com'){
   return {title:o.name+' Review',url:'https://'+host+'/review/'+id,raw_content:'# '+o.name+' Review\n## Benchmarks\n'+type+' score: '+number+' '+unit+'\nMethod: '+method};
 }
@@ -128,6 +150,8 @@ test('gaming, daily use, housing transport and service research choose relevant 
   assert.ok(candidates.some(c=>c.id==='workload-performance'&&/3DMark/.test(c.text)));
   const value=practicalValue(r,defaultSettings(r),'price',valueFor);
   assert.match(value.text,/fps per dollar/);assert.doesNotMatch(value.text,/Geekbench/);
+  assert.match(value.perDollar,/fps per dollar/);
+  assert.doesNotMatch(value.perDollar,/Geekbench|undefined/);
   const noGame={...r,pairedTests:pairedTests.filter(g=>!g[0].test.includes('3DMark'))};
   assert.equal(score(noGame,defaultSettings(noGame)).title,'Comparable performance needed');
 });

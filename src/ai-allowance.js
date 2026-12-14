@@ -1,7 +1,7 @@
 // Shared, synchronous ledger. Call only inside the usage SQLite transaction.
 // Individual slots make release idempotent and distinguish unused capacity
 // from requests that may already have reached the provider.
-import {aiBudgetSlots,dailyNeuronCap,freeNeuronLimit} from '../public/lib/ai-budget.js';
+import {aiBudgetSlots,dailyNeuronCap,freeNeuronLimit,publicEstimateCap} from '../public/lib/ai-budget.js';
 
 export const reservationTTL=10*60_000;
 export const accountSnapshotTTL=15*60_000;
@@ -78,13 +78,20 @@ function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit,pu
   else if(anomaly)reason='Provider usage exceeded its reserved estimate. Live AI is paused for this UTC day.';
   // Ceil whole totals rather than undercount fractional usage. Keep the exact
   // fractional charge in the ledger for diagnostics.
-  const remaining=reason?0:Math.max(0,neuronCap-Math.ceil(local+(d.account_used??0)));
-  const calls=legacy+occupied.length;
+  // Independently enforce the public estimate, even when the provider
+  // settles for less or yesterday's uncertain dispatch carries forward.
+  const billable=publicFree?slots.filter(s=>s.state!=='released'):occupied;
+  const publicEstimate=publicFree?billable.reduce((n,x)=>n+x.estimate,0)+
+    legacy*Math.max(...aiBudgetSlots(['o1','o2']).map(x=>x.estimate)):0;
+  const remaining=reason?0:Math.max(0,Math.min(neuronCap-Math.ceil(local+(d.account_used??0)),
+    publicFree?publicEstimateCap-publicEstimate:Infinity));
+  const calls=legacy+billable.length;
   const allowance={
     ai:{label:'Daily AI calls (used and reserved)',limit:callCap,remaining:Math.max(0,callCap-calls),resetAt,
-      used:legacy+occupied.length-pending.length,reserved:pending.length,note:pending.length+' unused stage slots held; '+uncertain.length+' dispatched or uncertain.'+(slots.some(x=>x.day!==day)?' Includes recent cross-midnight calls.':'')},
+      used:calls-pending.length,reserved:pending.length,note:pending.length+' unused stage slots held; '+uncertain.length+' dispatched or uncertain.'+(slots.some(x=>x.day!==day)?' Includes recent cross-midnight calls.':'')},
     aiNeurons:{label:'Conservative daily Neuron headroom',limit:neuronCap,remaining,resetAt,
       ...(d.checked_ms!=null?{checkedAt:new Date(d.checked_ms).toISOString()}:{}),
+      ...(publicFree?{publicEstimate,publicEstimateCap}:{}),
       confirmedNeurons:legacyKnown?d.legacy_neurons+sum(settled):null,
       localCharged:legacyKnown?d.legacy_neurons+sum(settled)+sum(uncertain):null,
       reservedNeurons:sum(pending),uncertainNeurons:sum(uncertain),accountUsed:d.account_used,
@@ -136,7 +143,8 @@ export function aiOperation(sql,now,settings,op,msg={}){
     const a=s.allowance.aiNeurons;
     // Check actual occupancy rather than merely remaining=0, which may mean
     // the current slot exactly fills the budget.
-    if(Math.ceil(a.localCharged+a.reservedNeurons+a.accountUsed)>settings.neuronCap||
+    if(Math.ceil(a.localCharged+a.reservedNeurons+a.accountUsed)>(settings.neuronCap??dailyNeuronCap)||
+       settings.publicFree&&a.publicEstimate>publicEstimateCap||
        s.allowance.ai.used+s.allowance.ai.reserved>settings.callCap)
       return invalid('The combined AI allowance no longer covers this reservation.',429);
     sql("UPDATE df_ai_slots SET state='dispatched',updated_ms=? WHERE session_id=? AND slot_key=?",now,msg.sessionId,msg.key);

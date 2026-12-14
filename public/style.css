@@ -851,7 +851,7 @@ small {
 }
 
 .overviewgrid {
-  align-items: stretch
+  align-items: start
 }
 
 .overviewgrid .panel,
@@ -876,6 +876,57 @@ small {
 
 .verdict p:not(.eyebrow) {
   max-width: 55ch
+}
+
+.verdict > p + p,
+.report .cards p + p {
+  margin-top: .8em
+}
+
+@media (max-width: 520px) {
+  .report .tablewrap[data-options="2"] table {
+    table-layout: fixed;
+    min-width: 328px;
+    font-size: .875rem
+  }
+
+  .report .tablewrap[data-options="2"] :is(td,th) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 12px 8px
+  }
+}
+
+.verdict .next-action {
+  padding-top: 1em;
+  border-top: 1px solid var(--line)
+}
+
+.report .factor-group th {
+  background: var(--soft);
+  padding-block: 12px
+}
+
+.report .factor-group small {
+  margin-top: 4px;
+  max-width: 85ch
+}
+
+.report .tablewrap td small,
+.report .cards small {
+  display: block;
+  margin-top: 6px
+}
+
+.report .tablewrap td p:first-child {
+  margin-top: 0
+}
+
+.report .verdict,
+.report .panel,
+.reportcols > * {
+  min-width: 0;
+  overflow-wrap: anywhere
 }
 
 .scorelist {
@@ -1297,4 +1348,6 @@ select,
 .story .lines p { flex-direction: column; gap: 4px }
 
 #deck-return { padding-top:16px }
+#deck-return:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+.hero .hint { margin-top:20px; max-width:46ch; line-height:1.5 }
 #deck-return small { display:inline-block; margin:6px }

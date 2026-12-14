@@ -1,3 +1,4 @@
+import {verifiedTestGroups} from './benchmarks.js';
 // A test is relevant only to its actual workload. Do not promote a CPU
 // score to gaming FPS, battery endurance, service quality or commute speed.
 export function benchmarkFocus(test='') {
@@ -27,7 +28,7 @@ export function relevantBenchmarkGroups(report,interests={}){
     benchmarkFocus(g[0].test)===focus||
     focus==='productivity'&&/\bGeekbench\s+\d/i.test(g[0].test)&&benchmarkFocus(g[0].test)==='daily';
 
-  return (Array.isArray(report.pairedTests)?report.pairedTests:[]).filter(g=>Array.isArray(g)&&g.length===ids.length&&g.every(m=>m&&typeof m.test==='string'&&typeof m.unit==='string')&&ids.every(id=>g.some(m=>m.optionId===id))&&
+  return verifiedTestGroups(report).filter(g=>Array.isArray(g)&&g.length===ids.length&&g.every(m=>m&&typeof m.test==='string'&&typeof m.unit==='string')&&ids.every(id=>g.some(m=>m.optionId===id))&&
     compatible(g)&&relevant(g)&&g.every(m=>m.test===g[0].test&&m.unit===g[0].unit&&m.method===g[0].method&&m.publisher===g[0].publisher&&m.sample===g[0].sample&&(!m.sample||['publisher test','aggregate'].includes(m.sample))&&Number.isFinite(m.value)&&m.value>0&&
       report.sources.some(s=>s.id===m.sourceId&&s.optionId===m.optionId&&
         ['Independent review','Benchmark database'].includes(s.category)&&typeof m.quote==='string'&&s.excerpt.includes(m.quote))))

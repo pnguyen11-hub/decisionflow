@@ -1,5 +1,21 @@
 import {exactMass} from './hardware.js';
-import {otherModel} from './identity.js';
+import {otherModel,normalizedModel} from './identity.js';
+
+// Revalidate a saved column against the original header. No inference by
+// position and no copying another column's measurement or qualification.
+export function optionColumn(source,section){
+  if(!Number.isInteger(section.column)||section.column<=0||!source.model||
+    !source.excerpt.includes(section.text))return null;
+  const lines=section.text.split('\n');
+  if(lines.length!==3)return null;
+  const [headers,separator,values]=lines.map(splitCells),i=section.column;
+  const names=[source.model,...(source.category==='Official'?source.identityNames||[]:[])].map(normalizedModel);
+  if(headers.length!==values.length||separator.length!==headers.length||
+    !separator.every(s=>/^:?-+:?$/.test(s))||!values[0]||!values[i]||
+    !names.includes(normalizedModel(headers[i]))||headers.filter(h=>names.includes(normalizedModel(h))).length!==1||
+    otherModel(values[0]+' '+values[i],source.model))return null;
+  return {label:values[0],value:values[i]};
+}
 
 // Keep only tables in a specification section. A sibling heading, a comparison
 // table or an ambiguous column cannot supply values for the page's lead model.

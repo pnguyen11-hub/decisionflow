@@ -14,10 +14,13 @@ export function contextPassages(sources,option,existing,priorities){
       !used.has(q)&&s.excerpt.includes(q)&&(!Array.isArray(s.scopeSections)||scopeForQuote(s,q)))
       .map(quote=>{
         const section=scopeForQuote(s,quote);
+        // A verbatim shared column carries several values. Only a typed
+        // field parser may read one, never a free-standing context note.
+        if(section?.column||section?.rowRecord)return null;
         const overlap=[...words(quote)].filter(w=>terms.has(w)).length;
         const rank=overlap+2*Number(/\d/.test(quote))+2*Number(/\b(?:per|includes?|depends|from|between|estimated?|offers?|available|requires?)\b/i.test(quote));
         return {quote,rank,context:[s.title,section?.heading].filter(Boolean).join(' / ').slice(0,200),sourceId:s.id,optionId:option.id,category:s.category};
-      }).sort((a,b)=>b.rank-a.rank);
+      }).filter(Boolean).sort((a,b)=>b.rank-a.rank);
   });
   const result=[];
   let length=0;
@@ -49,7 +52,7 @@ export function checkedNotes(raw,passages,sources,option){
   for(const f of raw?.facts||[]){
     const p=passages.find(p=>p.id===f.evidenceId&&p.optionId===option.id);
     const s=p&&sources.find(s=>s.id===p.sourceId&&s.optionId===option.id);
-    if(!s||!contextKinds.includes(f.key)||unsafe.test(p.quote)||!sourceQuotes(s).includes(p.quote)||
+    if(!s||!contextKinds.includes(f.key)||unsafe.test(p.quote)||!sourceQuotes(s).includes(p.quote)||scopeForQuote(s,p.quote)?.column||
       notes.some(n=>n.quote===p.quote))continue;
     // A context-only identity establishes a reading lead, never an option-level claim.
     const supportedKind=passageKind(p.quote);

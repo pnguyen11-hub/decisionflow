@@ -246,6 +246,24 @@ test('known DNS failures cost zero search allowance while an uncertain timeout s
   assert.equal(await balance(8),429);
 });
 
+test('unexpected Search billing stops immediately and debits reported usage even with a rejected response',async t=>{
+  let current,calls;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;return current;});
+  for(const [status,credits] of [[200,2],[429,2],[429,1],[200,1.5],[200,'invalid']]){
+    current=Response.json({usage:{credits},results:[]},{status});
+    calls=0;
+    const env=bindings({MONTHLY_SEARCH_CAP:4,DAILY_SEARCH_CAP:4});
+    await assert.rejects(readStream(await createWorker(tavily).fetch(request(),env),()=>{}),/unexpected credit usage|rejected/);
+    assert.equal(calls,1);
+    const remaining=typeof credits==='number'?4-Math.ceil(credits):3;
+    const balance=n=>env.RESEARCH_USAGE.get().fetch('https://usage/reserve',{
+      method:'POST',body:JSON.stringify({phase:'start',count:n})});
+    const blocked=await balance(remaining+1);
+    assert.equal(blocked.status,429);
+    assert.match((await blocked.json()).error,/Monthly Tavily credits.*Daily Tavily credits/);
+    assert.equal((await balance(remaining)).status,200);
+  }
+});
 test('independent Basic searches continue after a timeout, keep one uncertain credit and never retry the failed query',async t=>{
   const env=bindings({MONTHLY_SEARCH_CAP:4}),sent=[];
   const mock=t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -290,7 +308,9 @@ function fakePublic(t,account={},status=200){
 }
 test('public worker enforces origin, operator switch, free plan, token and two options',async t=>{
  const calls=fakePublic(t);
- for(const cfg of [{PUBLIC_RESEARCH:'off'},{WORKERS_PLAN:'paid'},{TAVILY_PAYGO:'enabled'},{FREE_PLANS_CHECKED_AT:''},{TURNSTILE_SECRET:''},{AI:null}])
+ for(const cfg of [{PUBLIC_RESEARCH:'off'},{WORKERS_PLAN:'paid'},{TAVILY_PAYGO:'enabled'},{FREE_PLANS_CHECKED_AT:''},
+    {FREE_PLANS_CHECKED_AT:new Date(Date.now()-7*86400000).toISOString()},
+    {FREE_PLANS_CHECKED_AT:new Date(Date.now()+60000).toISOString()},{TURNSTILE_SECRET:''},{AI:null}])
  assert.equal((await publicWorker.fetch(publicRequest(),publicEnv(cfg))).status,403);
  for(const r of [publicRequest({action:'retry-analysis'}),publicRequest({options:[...sampleOptions,{name:'Third'}]}),publicRequest({},{origin:'https://other.example'}),publicRequest({},{'x-turnstile':'bad'}),publicRequest({},{'cf-connecting-ip':''})])
  assert.ok((await publicWorker.fetch(r,publicEnv())).status>=400);
@@ -313,6 +333,19 @@ test('public atomic daily counters serialize starts and stop duplicate, visitor 
  }
  assert.equal((await post(start('new'))).status,429);
 });
+test('a controlled release may tighten but never raise public admission or provider budgets',async()=>{
+ const stub=publicEnv({PUBLIC_START_CAP:'1'}).RESEARCH_USAGE.get();
+ const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
+ const one={visitor:'a',id:crypto.randomUUID()};
+ assert.ok((await post(one)).ok);
+ assert.ok((await post({...one,finish:true})).ok);
+ assert.equal((await post({visitor:'b',id:crypto.randomUUID(),startCap:10})).status,429);
+ assert.equal(limits({PUBLIC_START_CAP:'invalid'}).starts,0);
+ const over=limits(publicEnv({PUBLIC_START_CAP:'25',DAILY_AI_CAP:'60',DAILY_SEARCH_CAP:'600',MONTHLY_SEARCH_CAP:'1000'}));
+ assert.deepEqual([over.starts,over.ai,over.day,over.month],[10,40,24,800]);
+ const testLimits=limits(publicEnv({PUBLIC_START_CAP:'1',DAILY_AI_CAP:'4',DAILY_SEARCH_CAP:'8',MONTHLY_SEARCH_CAP:'600'}));
+ assert.deepEqual([testLimits.starts,testLimits.ai,testLimits.day,testLimits.month],[1,4,8,600]);
+});
 test('public use fails closed on insufficient balance, no extra attempts or forwarded IP bypass',async t=>{
  const calls=fakePublic(t,{plan_usage:993}),env=publicEnv();
  for(let i=0;i<3;i++)assert.equal((await publicWorker.fetch(publicRequest({},{'x-forwarded-for':'192.0.2.'+i}),env)).status,i===2?429:503);
@@ -325,6 +358,19 @@ test('public report works without private code or account reading',async t=>{
  assert.ok(ai>0&&ai<=4);assert.ok(calls.length>2&&calls.length<=10);
  assert.equal(report.rows.area.o1.value,550);assert.equal(report.stages,undefined);
  assert.doesNotMatch(JSON.stringify(report),/private-test-secret|fixture-only/);
+});
+test('public receipts only include aggregate usage and fixed failure categories',async t=>{
+ const log=[];
+ t.mock.method(console,'info',(...items)=>log.push(items));
+ t.mock.method(console,'warn',(...items)=>log.push(items));
+ fakePublic(t);
+ const env=publicEnv();
+ await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal((await publicWorker.fetch(publicRequest({},{'x-turnstile':'invalid-token'}),env)).status,403);
+ assert.equal(log.length,2);
+ assert.deepEqual(Object.keys(JSON.parse(log[0][1])).sort(),['aiCalls','credits','neurons','outcome','uncertain']);
+ assert.deepEqual(log[1],['decisionflow','security']);
+ assert.doesNotMatch(JSON.stringify(log),/Elm|Oak|192\.0|secret|token|https:|fixture|Floor area/);
 });
 test('provider quota rejection stops without retry or secret exposure',async t=>{
  const calls=fakePublic(t,{},429);
@@ -366,13 +412,13 @@ test('health never returns duplicate keys, secrets or malformed site keys', asyn
  assert.equal((await (await publicWorker.fetch(req,publicEnv())).json()).siteKey,key);
 });
 
-test('public research replaces only the uncovered model’s owner slot and reuses recovered specs',async t=>{
+test('public research reallocates to the uncovered manufacturer, includes shared searches and reuses recovered specs',async t=>{
  const env=publicEnv(), searches=[];
  const options=[{name:'iPhone 16'},{name:'iPhone 17'}];
  const body={profile:'phone',options,interests:{price:true,owner:true,review:true}};
  t.mock.method(globalThis,'fetch',async(url,init)=>{
    if(url.endsWith('/siteverify'))return Response.json({success:true,hostname:'app.example',action:'research'});
-   if(url.endsWith('/usage'))return Response.json({account:{current_plan:'Researcher',plan_usage:12,plan_limit:1000,paygo_limit:0,paygo_usage:0}});
+   if(url.endsWith('/usage'))return Response.json({account:{current_plan:'Researcher',plan_usage:12,plan_limit:1000,paygo_limit:0,paygo_usage:0},key:{limit:null}});
    const req=JSON.parse(init.body);
    assert.ok(url.endsWith('/search'));
    searches.push(req);
@@ -388,11 +434,16 @@ test('public research replaces only the uncovered model’s owner slot and reuse
  assert.equal(new Set(searches.map(s=>s.query)).size,8);
  assert.ok(searches.slice(0,2).every(s=>s.exact_match&&s.country==='united states'&&!s.query.includes('en-US')));
  assert.deepEqual(searches.filter(s=>s.include_domains.includes('reddit.com')).map(s=>s.query.startsWith('"iPhone 16"')),[true]);
- assert.equal(searches.at(-1).query,'"iPhone 17" technical specifications');
+ assert.deepEqual(searches.filter(s=>s.country&&!s.exact_match).map(s=>s.query),['"iPhone 17" technical specifications']);
+ assert.ok(searches.some(s=>s.query.includes('"iPhone 16" vs "iPhone 17" independent comparison')));
  assert.equal(report.rows.capacity.o2.value,256);
  assert.ok(!report.sources.some(s=>s.title.includes('12')));
  assert.ok(report.workersAICalls<=4);
  const again=await run();
  assert.equal(again.rows.capacity.o2.value,256);
- assert.equal(searches.filter(s=>s.country).length,3);
+ assert.equal(searches.length,8);
+ const priced=searches.filter(s=>s.query.includes('buy price'));
+ assert.equal(priced.length,2);
+ assert.ok(priced.every(s=>s.exact_match&&s.country==='united states'&&s.auto_parameters===false&&s.search_depth==='basic'));
+ assert.equal(searches.filter(s=>s.country&&!priced.includes(s)).length,3);
 });

@@ -1,5 +1,5 @@
 import {purchaseConditions,purchaseProfiles,researchInterests,focusFor,purchaseTarget} from './research-plan.js';
-import { otherModel, matchesOption, confirmedDate } from './identity.js';
+import { otherModel, matchesOption, confirmedDate, mixedCatalog } from './identity.js';
 import { publicURL } from './domain.js';
 import {
   evaluate
@@ -8,7 +8,14 @@ import {
   highStakes
 } from './domain.js';
 export function recheckLegacy(report) {
-  if (report.mode!=='live' || Array.isArray(report.facts)) return report;
+  if (report.mode!=='live') return report;
+  if (Array.isArray(report.facts)) {
+    if (!report.sources.some(mixedCatalog)) return report;
+    // Recheck older stored rows against the same evidence at the original
+    // date. Never rewrite the saved record or fetch replacement sources.
+    return {...report,rows:evaluate(report.options,report.profile,report.sources,report.date,report.facts,
+      {...report.insightInterests,localBudget:report.decisionLimits?.budget??null})};
+  }
   const sources=report.sources.flatMap(src=>{
     if (!src.url || src.category==='User document') return [src];
     const option=report.options.find(o=>o.id===src.optionId);

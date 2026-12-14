@@ -16,15 +16,21 @@ const money=()=>new RegExp(moneyPattern,'gi');
 const purchasePrice=/\b(?:current (?:purchase |sale )?price|purchase price|sale price|price|buy for|now)\b/i;
 const priorPrice=/^\s*(?:you save|save|was|list price|regular price|original price|MSRP)\b/i;
 const conditional=/\b(?:trade.in|as low as|starts? at|up to|coupon|with activation|required activation|contract required|lease|installment|per month|monthly|membership required|member.only|rebate|bundle required|out of stock|sold out|unavailable|not available|backorder|pre.order|pickup only|local pickup only|historical|expired|offer ended|valid until|launch price|previously|used to|estimated|hypothetical)\b/i;
+const cleanOffer=quote=>quote.replace(/!\[([^\]]+)\]\([^\n]*?\)/g,'$1').replace(/[*#_|]/g,' ');
+function restrictedTerms(text){
+  // Unlocked hardware can still carry a price conditional on service.
+  // Only an explicit waiver neutralizes the corresponding restriction.
+  const termsToCheck=text.replace(/\b(?:no (?:carrier )?(?:activation|contract|service plan|new line|trade[ -]in) (?:is )?(?:required|needed)|(?:activation|contract|trade[ -]in) (?:is )?not required)\b/gi,' ');
+  return conditional.test(termsToCheck)||/\b(?:activat(?:e|ion|ing)|new (?:line|account|customers?)|contract|(?:carrier|service) (?:agreement|plan)|(?:data|wireless|eligible|qualifying) plan|(?:requires?|with) (?:a )?plan|port[ -]in|bill credits?)\b/i.test(termsToCheck);
+}
 export function retailOffer(quote,src) {
   if(!electronicOfferSource(src)||!quote||quote.length>900)return null;
   // The option identity is established by collection/scoping. Reject a
   // sibling even in old reports; never parse a cross-model catalog quote.
   if(otherModel(quote,src.model||src.title||''))return null;
-  const clean=quote.replace(/!\[([^\]]+)\]\([^\n]*?\)/g,'$1').replace(/[*#_|]/g,' ');
-  const lines=clean.split(/[;\n]+/).map(x=>x.trim()).filter(Boolean);
+  const lines=cleanOffer(quote).split(/[;\n]+/).map(x=>x.trim()).filter(Boolean);
   const text=lines.join(' ').replace(/\s+/g,' ');
-  if(conditional.test(text))return null;
+  if(restrictedTerms(text))return null;
   // Current price may coexist with clearly marked old/list prices and
   // savings. Only one current amount may remain, not a range or add-on.
   const current=[];
@@ -37,13 +43,18 @@ export function retailOffer(quote,src) {
   }
   if(current.length!==1)return null;
   if(!/\b(?:in stock|available for purchase|available to ship|available now|ready to ship)\b/i.test(text))return null;
+  // A field or sentence can be quoted separately from the next line of
+  // the same offer. Keep disqualifying terms even in a shorter citation.
+  const sections=Array.isArray(src.scopeSections)?src.scopeSections:[{text:src.excerpt}];
+  if(sections.some(s=>s.text!==quote&&s.text?.includes(quote)&&
+    restrictedTerms(cleanOffer(s.text).replace(/[;\s]+/g,' '))))return null;
   // Never infer country from a bare currency symbol, domain or "contact us".
   const region=/\b(?:market|region|location|ships? to|shipping to|delivery to)\s*[:–-]?\s*(?:the\s+)?(?:United States|U\.S\.(?:A\.)?|USA|US)(?=\s|[;,.]|$)|\b(?:United States|USA|U\.S\.)\s+(?:market|shipping|customers|only)\b/i.test(text);
   if(!region||/\b(?:CAD|AUD|EUR|GBP|INR|NZD|Canada|Australia|United Kingdom)\b/i.test(text))return null;
   const conditions=new Set();
   for(const line of lines){
     // "Like new" is a grade, not evidence of a new item.
-    const t=line.replace(/\b(?:like new|as new|new condition)\b/gi,'');
+    const t=line.replace(/\b(?:like new|as new|new condition|new line|new account)\b/gi,'');
     if(/\b(?:refurbished|renewed|restored|reconditioned)\b/i.test(t))conditions.add('refurbished');
     if(/\b(?:pre-owned|preowned|used|second.hand)\b/i.test(t))conditions.add('used');
     if(/\b(?:new|brand new|factory sealed)\b/i.test(t))conditions.add('new');
