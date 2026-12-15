@@ -10,10 +10,8 @@ export function limits(env) {
     const n = Number(env[name] ?? fallback);
     return Number.isInteger(n) ? Math.min(fallback, Math.max(0, n)) : 0;
   };
-  return {
-    month: cap('MONTHLY_SEARCH_CAP', env.PUBLIC_RESEARCH==='on'?600:800),
-    window: cap('TEN_MINUTE_RUN_CAP', 3)
-  };
+  if(env.PUBLIC_RESEARCH==='on')return {month:cap('MONTHLY_SEARCH_CAP',600)};
+  return {month:cap('MONTHLY_SEARCH_CAP',800),window:cap('TEN_MINUTE_RUN_CAP',3)};
 }
 export class ResearchUsage {
   constructor(ctx, env) {
@@ -70,22 +68,23 @@ export class ResearchUsage {
       month = day.slice(0, 7);
     const dayEnd = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
     const monthEnd = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
-    const window = Math.floor(now / 600000);
     const result = this.storage.transactionSync(() => {
       this.sql.exec("DELETE FROM usage WHERE until_ms <= ? AND bucket NOT LIKE 'ai%'", now);
       const used = k => this.sql.exec('SELECT n FROM usage WHERE bucket=?', k).toArray()[0]?.n || 0;
       const charge = (k, n, end) => this.sql.exec(
         'INSERT INTO usage VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET n=n+excluded.n', k, n, end);
       const hold='pub:hold:'+msg.sessionId;
-      // Admission already charged the public burst window. Require the same
-      // unexpired session for every transfer from a hold to a spend.
+      // Require the same unexpired session for every transfer from a hold to a spend.
       if(publicSite&&(!enabled(this.env)||!used('pub:active:'+msg.sessionId)||used(hold)<count||
         (phase!=='start'&&count!==1)||dayEnd-now<=60000))return {ok:false,reason:'paused'};
-      const buckets = [
-        ['m' + month, count, cap.month, monthEnd],
-        ['w' + window, !publicSite&&phase==='start'?1:0, cap.window, (window + 1) * 600000]
-      ];
-      const names = ['Monthly Tavily credits', 'Comparison starts per 10 minutes'];
+      const buckets = [['m' + month, count, cap.month, monthEnd]];
+      const names = ['Monthly Tavily credits'];
+      // The separate private workflow retains its original start policy.
+      if(!publicSite&&phase==='start'){
+        const window=Math.floor(now/600000);
+        buckets.push(['w'+window,1,cap.window,(window+1)*600000]);
+        names.push('Comparison starts per 10 minutes');
+      }
       const reasons = [];
       for (const [index, [key, need, limit, end]] of buckets.entries()) {
         const left = Math.max(0, limit - used(key));

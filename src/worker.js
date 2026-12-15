@@ -98,10 +98,11 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
         const body = await input(request);
         offline=body?.action==='replay';
         cacheOnly=offline || body?.action==='retry-analysis';
-        if ((!cacheOnly && body?.action !== 'research') || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+        if ((!cacheOnly && body?.action !== 'research') || typeof body.requestId!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
           throw new ResearchError('Use the final Research button to authorize this request.', 400);
         interests=Object.fromEntries(['price','review','owner','battery','compatibility'].filter(k=>body.interests?.[k]===true).map(k=>[k,true]));
-        requestId = body.requestId;
+        // A replay is the same public request even if the UUID casing changes.
+        requestId = publicRun ? body.requestId.toLowerCase() : body.requestId;
         options = validateOptions(body?.options);
         if(publicRun&&(cacheOnly||options.length!==2))return json({error:'Choose two options for live research.'},400);
         profile = resolveProfile(options.map(o => o.name), body?.profile);
@@ -356,8 +357,7 @@ const failures={
   ai:'Live research is paused because the daily AI budget cannot safely cover another comparison.',
   reset:'Live research is paused briefly for the daily AI reset. Try again in a minute.',
   paused:'Live research is paused. Please try again later.',
-  busy:'Another comparison is running. Try again when it finishes.',
-  cooldown:'Several comparisons started recently on this network or site. Try again in ten minutes.',
+  busy:'Another comparison is running. You can try again as soon as it finishes. Refresh to check availability.',
   duplicate:'This request has already been submitted. Check your open reports.',
   storage:'The research allowance or cache could not be opened.',
   readiness:'AI readiness failed. No new search was sent.',
@@ -431,7 +431,7 @@ export default {
           // Tavily or Workers AI, and cannot claim a comparison.
           const stub=env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
           const response=await stub.fetch('https://usage/public',{method:'POST',
-            body:JSON.stringify({probe:true,visitor:await visitor(request,env)})});
+            body:JSON.stringify({probe:true})});
           const check=await response.json();
           if(!response.ok||check.ok!==true)return paused(check.reason||'paused');
           return json({status:'ok',liveResearch:true,siteKey:env.TURNSTILE_SITE_KEY});

@@ -67,13 +67,8 @@ export function admit(sql,now,{visitor,id,finish,probe},cap,ai){
   if(sql("SELECT n FROM usage WHERE bucket LIKE 'pub:active:%' AND until_ms>? LIMIT 1",now).length)
     return deny('busy',409);
   if(value(sql,'pub:unverified',now))return deny('balance',503);
-  // Retain short burst protection even for cached or unsuccessful attempts.
-  const window=Math.floor(now/600000),burst='pub:burst:'+visitor+':';
-  // Cloudflare caps LIKE patterns at 50 bytes. Keep the full network HMAC
-  // and use the primary-key range for its ASCII UUID suffixes instead.
-  if((value(sql,'w'+window,now)||0)>=cap.window ||
-     (visitor&&sql('SELECT n FROM usage WHERE bucket>=? AND bucket<? AND until_ms>? LIMIT 2',burst,burst+'~',now).length>=2))
-    return deny('cooldown');
+  // Completed starts on this network or elsewhere do not gate the next
+  // visitor. Old window records expire normally. Probes never claim a slot.
   const check=capacity(sql,now,cap,ai);
   if(probe||!check.ok)return check;
   sql("DELETE FROM usage WHERE until_ms<=? AND bucket LIKE 'pub:%'",now);
@@ -83,8 +78,6 @@ export function admit(sql,now,{visitor,id,finish,probe},cap,ai){
   record('pub:all:'+day,dayEnd(now));
   record('pub:user:'+day+':'+visitor,dayEnd(now));
   record('pub:id:'+id,now+86400000);
-  record('w'+window,(window+1)*600000);
-  record(burst+id,now+600000);
   record('pub:active:'+id,Math.min(dayEnd(now),now+reservationTTL));
   return {ok:true};
 }

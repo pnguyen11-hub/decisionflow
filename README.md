@@ -16,7 +16,7 @@ A comparison tool by Phu Thanh Nguyen for BMIS 235 at Gonzaga University.
 
 Basic measurements count filled cells. Priority-weighted coverage counts the importance of comparable criteria, with related measurements grouped to avoid double-counting. The report may withhold a winner when important evidence is missing, conflicting or conditional. What-if prices are assumptions. Confirm terms, current prices and suitability yourself.
 
-When available, live research is limited to two public options and requires a security check. Only enter information suitable for public search. Research can miss details, individual experiences are not representative, and AI selections are checked against source material. The app handles calculations and scoring locally. The saved examples and manual comparison remain available when research is paused.
+When available, live research is limited to two public options and requires a security check. One comparison runs at a time. The next visitor can start as soon as it finishes, including on the same Wi-Fi, if there is enough free capacity. Refreshes, availability checks and saved demos use no research allowance. Only enter information suitable for public search. Research can miss details, individual experiences are not representative, and AI selections are checked against source material. The app handles calculations and scoring locally. The saved examples and manual comparison remain available when research is paused.
 
 ## Source and checks
 

@@ -334,25 +334,26 @@ async function health(env,ip='192.0.2.5'){
 const clock=t=>t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-15T02:00:00Z')});
 const readBucket=(env,name)=>env.testDB.prepare('SELECT n FROM usage WHERE bucket=?').get(name)?.n;
 const seed=(env,name,value)=>env.testDB.prepare('INSERT INTO usage VALUES(?,?,?)').run(name,value,Date.now()+86400000);
-test('production-length network IDs keep independent burst windows on a populated ledger',async t=>{
+test('legacy site and network windows never block new starts or get renewed',async t=>{
  clock(t);
- const env=publicEnv();
+ const env=publicEnv({TEN_MINUTE_RUN_CAP:'0'});
  seed(env,'m2026-12',8);
- seed(env,'pub:all:'+Math.floor(Date.now()/86400000),1);
- const base='a'.repeat(63);
- for(const visitor of [base+'0',base+'0']){
+ const network='a'.repeat(64),window='w'+Math.floor(Date.now()/600000);
+ const markers=[window,'pub:burst:'+network+':'+crypto.randomUUID(),'pub:burst:'+network+':'+crypto.randomUUID()];
+ markers.forEach((key,i)=>seed(env,key,i===0?3:1));
+ const old=()=>env.testDB.prepare("SELECT * FROM usage WHERE bucket LIKE 'w%' OR bucket LIKE 'pub:burst:%' ORDER BY bucket").all();
+ const before=old();
+ for(const visitor of [network,network,network,'b'.repeat(64),network]){
    const id=crypto.randomUUID();
+   assert.equal((await health(env)).liveResearch,true);
+   assert.ok((await postLedger(env,'public',{visitor,probe:true})).ok);
    assert.ok((await postLedger(env,'public',{visitor,id})).ok);
    await postLedger(env,'public',{id,finish:true});
  }
- const probe=async visitor=>(await postLedger(env,'public',{visitor,probe:true})).json();
- assert.equal((await probe(base+'0')).reason,'cooldown');
- assert.equal((await probe(base+'1')).ok,true);
- assert.equal((await health(env)).liveResearch,true);
- t.mock.timers.tick(600001);
- assert.equal((await probe(base+'0')).ok,true);
+ assert.deepEqual(old(),before);
+ assert.equal(readBucket(env,'m2026-12'),8);
 });
-test('simultaneous public starts serialize, block duplicates and expire short network and site bursts',async t=>{
+test('simultaneous starts serialize, release immediately and block only the duplicate request',async t=>{
  clock(t);
  const env=publicEnv();
  const post=data=>postLedger(env,'public',data);
@@ -360,24 +361,25 @@ test('simultaneous public starts serialize, block duplicates and expire short ne
  const group=Array.from({length:12},()=>start('a'));
  const responses=await Promise.all(group.map(post));
  assert.equal(responses.filter(r=>r.ok).length,1);
- const winner=group[responses.findIndex(r=>r.ok)];
- assert.match((await health(env)).message,/running/);
- await post({...winner,finish:true});
- assert.equal((await post(winner)).status,409);
- for(const who of ['a','b']){
-   const run=start(who);
-   assert.ok((await post(run)).ok);await post({...run,finish:true});
-   assert.equal((await post(start('a'))).status,429);
+ for(const blocked of responses.filter(r=>!r.ok)){
+   assert.equal(blocked.status,409);
+   assert.equal((await blocked.json()).reason,'busy');
  }
- assert.equal((await post(start('new'))).status,429);
- assert.match((await health(env)).message,/ten minutes/);
- t.mock.timers.tick(600001);
+ const winner=group[responses.findIndex(r=>r.ok)];
+ assert.match((await health(env)).message,/running.*as soon as it finishes/);
+ await post({...winner,finish:true});
+ for(const run of group.filter(item=>item!==winner)){
+   assert.equal((await health(env)).liveResearch,true);
+   assert.ok((await post(run)).ok);
+   assert.equal((await (await post({...winner,visitor:'b'})).json()).reason,'duplicate');
+   await post({...run,finish:true});
+ }
  assert.equal((await post(winner)).status,409);
- assert.ok((await post(start('a'))).ok);
+ assert.ok((await post(start('new'))).ok);
 });
-test('old deployment settings and spent daily records no longer block same-day public research',async t=>{
+test('back-to-back public comparisons on shared Wi-Fi stop at the AI budget, not a recent start count',async t=>{
  clock(t);
- const env=publicEnv({PUBLIC_START_CAP:'1',DAILY_AI_CAP:'4',DAILY_SEARCH_CAP:'8',MONTHLY_SEARCH_CAP:'600'});
+ const env=publicEnv({TEN_MINUTE_RUN_CAP:'0',PUBLIC_START_CAP:'1',DAILY_AI_CAP:'4',DAILY_SEARCH_CAP:'8',MONTHLY_SEARCH_CAP:'600'});
  const options=structuredClone(sampleOptions);
  const calls=fakePublic(t,{},200,{limit:null},options);
  const day=Math.floor(Date.now()/86400000);
@@ -391,8 +393,9 @@ test('old deployment settings and spent daily records no longer block same-day p
    assert.equal(result.status,200);
    const report=await readStream(result,()=>{});
    assert.equal(report.rows.area.o1.value,550);
-   if(i%2===1)t.mock.timers.tick(600001);
  }
+ assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+ assert.equal(calls.filter(u=>u.endsWith('/siteverify')).length,13);
  assert.equal(calls.filter(u=>u.endsWith('/usage')).length,12);
  assert.equal(calls.filter(u=>u.endsWith('/search')).length,48);
  assert.equal(readBucket(env,'pub:all:'+day),22);
@@ -404,11 +407,44 @@ test('old deployment settings and spent daily records no longer block same-day p
  assert.equal(allowance.ai.remaining,null);
  assert.equal(allowance.aiNeurons.reservedNeurons,0);
 });
-test('public monthly share and short-term rate can only be tightened, and old daily settings are inert',()=>{
+test('only the monthly search cap applies to the public ledger, private limits are unchanged',()=>{
  const env=publicEnv({PUBLIC_START_CAP:'0',DAILY_AI_CAP:'0',DAILY_SEARCH_CAP:'0',MONTHLY_SEARCH_CAP:'1000',TEN_MINUTE_RUN_CAP:9});
- assert.deepEqual(limits(env),{month:600,window:3});
- assert.deepEqual(limits({...env,MONTHLY_SEARCH_CAP:12,TEN_MINUTE_RUN_CAP:1}),{month:12,window:1});
- assert.deepEqual(limits({...env,MONTHLY_SEARCH_CAP:'bad',TEN_MINUTE_RUN_CAP:-1}),{month:0,window:0});
+ assert.deepEqual(limits(env),{month:600});
+ assert.deepEqual(limits({...env,MONTHLY_SEARCH_CAP:12,TEN_MINUTE_RUN_CAP:0}),{month:12});
+ assert.deepEqual(limits({...env,MONTHLY_SEARCH_CAP:'bad',TEN_MINUTE_RUN_CAP:-1}),{month:0});
+ assert.deepEqual(limits({}),{month:800,window:3});
+ assert.deepEqual(limits({TEN_MINUTE_RUN_CAP:1}),{month:800,window:1});
+});
+test('refreshes, availability checks and demo assets never spend or reserve research capacity',async t=>{
+ clock(t);
+ const calls=fakePublic(t);
+ const env=publicEnv({ASSETS:{fetch:()=>new Response('static')},AI:{run:()=>assert.fail('unexpected inference')}});
+ seed(env,'m2026-12',592);
+ const rows=()=>env.testDB.prepare('SELECT * FROM usage ORDER BY bucket').all();
+ const state=async()=>({usage:rows(),allowance:(await (await postLedger(env,'ai-status')).json()).allowance});
+ const idle=await state();
+ for(let i=0;i<6;i++){
+   for(const path of ['/','/#new','/#demo','/#archive/overview','/lib/demo.js']){
+     const r=await publicWorker.fetch(new Request('https://app.example'+path),env);
+     assert.equal(await r.text(),'static');
+   }
+   assert.equal((await health(env)).liveResearch,true);
+ }
+ assert.deepEqual(await state(),idle);
+ const id=crypto.randomUUID();
+ assert.ok((await postLedger(env,'public',{visitor:'a'.repeat(64),id})).ok);
+ const snapshot={tavily:{limit:1000,remaining:408,resetAt:'2027-01-01T00:00:00Z'}};
+ assert.ok((await postLedger(env,'public-budget',{id,snapshot})).ok);
+ const active=await state();
+ assert.equal(active.allowance.ai.reserved,4);
+ for(let i=0;i<5;i++)assert.match((await health(env)).message,/running/);
+ assert.deepEqual(await state(),active);
+ await postLedger(env,'ai-release',{sessionId:id});
+ await postLedger(env,'public',{id,finish:true});
+ assert.equal((await health(env)).liveResearch,true);
+ assert.deepEqual((await state()).allowance,idle.allowance);
+ assert.equal(readBucket(env,'m2026-12'),592);
+ assert.deepEqual(calls,[]);
 });
 test('live availability is non-consuming and observes the full search ceiling including prior usage',async t=>{
  clock(t);
@@ -526,7 +562,6 @@ test('provider credit lag cannot restore a previously observed account or key li
  const options=sampleOptions.map(o=>({...o,name:o.name+' annex'}));
  await readStream(await publicWorker.fetch(publicRequest({options}),env),()=>{});
  assert.equal(readBucket(env,'pub:ceiling:2026-12'),12);
- t.mock.timers.tick(600001);
  assert.match((await health(env)).message,/monthly search/);
  assert.equal(calls.filter(u=>u.endsWith('/usage')).length,2);
 });
@@ -572,12 +607,26 @@ test('public phone comparison uses one shared object call and never follows redi
  const config=await (await import('node:fs/promises')).readFile(new URL('../wrangler.toml',import.meta.url),'utf8');
  assert.match(config,/^compatibility_flags\s*=\s*\[.*"fetch_redirect_error"/m);
 });
-test('failed security verification leaves both public attempts and the provider budget untouched',async t=>{
+test('invalid challenges and replays target only those requests, never the shared network',async t=>{
+ clock(t);
  const env=publicEnv(),calls=fakePublic(t);
- for(let i=0;i<3;i++)assert.equal((await publicWorker.fetch(publicRequest({},{'x-turnstile':'bad'}),env)).status,403);
+ const requestId='abcdef01-1234-4abc-8def-123456789abc';
+ for(let i=0;i<5;i++)assert.equal((await publicWorker.fetch(publicRequest({requestId},{'x-turnstile':'bad'}),env)).status,403);
+ assert.equal((await publicWorker.fetch(publicRequest({requestId},{'cf-worker':'other.example'}),env)).status,403);
+ assert.equal((await publicWorker.fetch(publicRequest({requestId:[requestId]}),env)).status,400);
  assert.ok(calls.every(u=>u.endsWith('/siteverify')));
- for(let i=0;i<2;i++)await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
- assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+ assert.equal(env.testDB.prepare('SELECT count(*) AS n FROM usage').get().n,0);
+ await readStream(await publicWorker.fetch(publicRequest({requestId}),env),()=>{});
+ for(const id of [requestId,requestId.toUpperCase()]){
+   const res=await publicWorker.fetch(publicRequest({requestId:id},{'cf-connecting-ip':'192.0.2.7'}),env);
+   assert.equal(res.status,409);
+   assert.match((await res.json()).error,/already been submitted/);
+ }
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,1);
+ assert.equal((await health(env)).liveResearch,true);
+ await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,2);
+ assert.equal(readBucket(env,'pub:all:'+Math.floor(Date.now()/86400000)),2);
 });
 
 test('health never returns duplicate keys, secrets or malformed site keys', async()=>{

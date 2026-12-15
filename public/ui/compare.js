@@ -263,7 +263,7 @@ export function comparison(onReport, old,siteKey,pauseMessage) {
     let widget;
     if(web&&!demo){
       const notice=document.createElement('div');
-      notice.innerHTML='<p>Research pauses if the monthly search credits or daily AI budget cannot cover a full comparison. One comparison runs at a time. To prevent abuse, we allow two starts per network in ten minutes and three site-wide in each ten-minute window. Public search results may be cached for seven days. Avoid private details. Cloudflare checks for abuse. <a href="#archive">Explore saved evidence</a></p><label><input type="checkbox" name="adult"> I am 18 or older and agree to <a href="https://help.tavily.com/articles/5880393096-permitted-use-customer-applications" target="_blank" rel="noopener noreferrer">Tavily’s use rules</a>.</label><div id="check"></div>';
+      notice.innerHTML='<p>One comparison runs at a time. The next can start immediately, even on shared Wi-Fi, if monthly search credits and daily AI capacity cover a full comparison. Refreshing, checking availability and viewing saved demos use no research credits. Cloudflare checks for abuse. Public search results may be cached for seven days. Avoid private details. <a href="#archive">Explore saved evidence</a></p><label><input type="checkbox" name="adult"> I am 18 or older and agree to <a href="https://help.tavily.com/articles/5880393096-permitted-use-customer-applications" target="_blank" rel="noopener noreferrer">Tavily’s use rules</a>.</label><div id="check"></div>';
       form.querySelector('#estimate').before(notice);
     }
     function estimate() {
@@ -388,7 +388,7 @@ export function comparison(onReport, old,siteKey,pauseMessage) {
       } catch (err) {
         error.textContent = !operator&&/neuron|workers ai|tavily|allowance|launcher|HTTP|API key/i.test(err.message)?'Research is paused. Ask the host to check the free allowance, or use saved evidence.':err.message;
         if(web&&live){
-          const safe=/^(Live research is paused|Several comparisons|This request has already|Another comparison|Security check unavailable|The browser security|The free search balance|The research allowance or cache|AI readiness failed|Research stopped during|The research service|Check your comparison input)/;
+          const safe=/^(Live research is paused|This request has already|Another comparison|Security check unavailable|The browser security|The free search balance|The research allowance or cache|AI readiness failed|Research stopped during|The research service|Check your comparison input)/;
           const message=safe.test(err.message)?err.message:'The connection ended before the report was ready. Some usage may count.';
           error.textContent=message+' You can choose manual comparison or explore the saved report above.';
         }
