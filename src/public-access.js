@@ -69,8 +69,10 @@ export function admit(sql,now,{visitor,id,finish,probe},cap,ai){
   if(value(sql,'pub:unverified',now))return deny('balance',503);
   // Retain short burst protection even for cached or unsuccessful attempts.
   const window=Math.floor(now/600000),burst='pub:burst:'+visitor+':';
+  // Cloudflare caps LIKE patterns at 50 bytes. Keep the full network HMAC
+  // and use the primary-key range for its ASCII UUID suffixes instead.
   if((value(sql,'w'+window,now)||0)>=cap.window ||
-     (visitor&&sql('SELECT n FROM usage WHERE bucket LIKE ? AND until_ms>? LIMIT 2',burst+'%',now).length>=2))
+     (visitor&&sql('SELECT n FROM usage WHERE bucket>=? AND bucket<? AND until_ms>? LIMIT 2',burst,burst+'~',now).length>=2))
     return deny('cooldown');
   const check=capacity(sql,now,cap,ai);
   if(probe||!check.ok)return check;

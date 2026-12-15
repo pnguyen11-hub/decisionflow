@@ -30,6 +30,9 @@ function bindings(extra = {}) {
   const storage = {
     sql: {
       exec(query, ...params) {
+        // The production SQLite engine rejects patterns longer than 50 bytes.
+        if(/\b(?:LIKE|GLOB) \?/.test(query)&&params.some(x=>typeof x==='string'&&Buffer.byteLength(x)>50))
+          throw Error('LIKE or GLOB pattern too complex');
         const stmt = db.prepare(query);
         return {
           toArray: () => stmt.all(...params),
@@ -331,6 +334,24 @@ async function health(env,ip='192.0.2.5'){
 const clock=t=>t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-15T02:00:00Z')});
 const readBucket=(env,name)=>env.testDB.prepare('SELECT n FROM usage WHERE bucket=?').get(name)?.n;
 const seed=(env,name,value)=>env.testDB.prepare('INSERT INTO usage VALUES(?,?,?)').run(name,value,Date.now()+86400000);
+test('production-length network IDs keep independent burst windows on a populated ledger',async t=>{
+ clock(t);
+ const env=publicEnv();
+ seed(env,'m2026-12',8);
+ seed(env,'pub:all:'+Math.floor(Date.now()/86400000),1);
+ const base='a'.repeat(63);
+ for(const visitor of [base+'0',base+'0']){
+   const id=crypto.randomUUID();
+   assert.ok((await postLedger(env,'public',{visitor,id})).ok);
+   await postLedger(env,'public',{id,finish:true});
+ }
+ const probe=async visitor=>(await postLedger(env,'public',{visitor,probe:true})).json();
+ assert.equal((await probe(base+'0')).reason,'cooldown');
+ assert.equal((await probe(base+'1')).ok,true);
+ assert.equal((await health(env)).liveResearch,true);
+ t.mock.timers.tick(600001);
+ assert.equal((await probe(base+'0')).ok,true);
+});
 test('simultaneous public starts serialize, block duplicates and expire short network and site bursts',async t=>{
  clock(t);
  const env=publicEnv();
