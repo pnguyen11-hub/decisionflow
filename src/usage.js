@@ -1,4 +1,4 @@
-import {admit,enabled} from './public-access.js';
+import {admit,enabled,reservePublic} from './public-access.js';
 import {countExcess} from './tavily-budget.js';
 import { cacheOperation } from './cache.js';
 import { aiOperation } from './ai-allowance.js';
@@ -11,11 +11,8 @@ export function limits(env) {
     return Number.isInteger(n) ? Math.min(fallback, Math.max(0, n)) : 0;
   };
   return {
-    month: cap('MONTHLY_SEARCH_CAP', 800),
-    day: cap('DAILY_SEARCH_CAP', 24),
-    starts: cap('PUBLIC_START_CAP', 10),
-    window: cap('TEN_MINUTE_RUN_CAP', 3),
-    ai: cap('DAILY_AI_CAP', enabled(env)?40:4)
+    month: cap('MONTHLY_SEARCH_CAP', env.PUBLIC_RESEARCH==='on'?600:800),
+    window: cap('TEN_MINUTE_RUN_CAP', 3)
   };
 }
 export class ResearchUsage {
@@ -33,17 +30,21 @@ export class ResearchUsage {
       const cursor = this.sql.exec(query, ...args);
       return query.startsWith('SELECT') ? cursor.toArray() : [];
     };
-    if(route==='/public'){
-      if(!enabled(this.env)&&!msg.finish)return Response.json({ok:false},{status:503});
-      const result=this.storage.transactionSync(()=>admit(sql,Date.now(),msg,limits(this.env).starts));
-      return Response.json(result,{status:result.status||200});
-    }
-    if(route.startsWith('/ai-')){
+    const cap=limits(this.env);
+    const publicSite=this.env.PUBLIC_RESEARCH==='on';
+    if(route==='/public'||route==='/public-budget'||route.startsWith('/ai-')){
       let snapshot;
       try{snapshot=JSON.parse(this.env.DECISIONFLOW_AI_ACCOUNT_SNAPSHOT||'null');}catch{}
-      const result=this.storage.transactionSync(()=>aiOperation(sql,Date.now(),{
-        callCap:limits(this.env).ai,neuronCap:dailyNeuronCap,snapshot,publicFree:enabled(this.env)
-      },route.slice(4),msg));
+      const ai={neuronCap:dailyNeuronCap,snapshot,publicFree:publicSite,callCap:4};
+      const result=this.storage.transactionSync(()=>{
+        const now=Date.now();
+        if(route==='/public'&&msg.finish)return admit(sql,now,msg,cap,ai);
+        if((publicSite||route.startsWith('/public'))&&!enabled(this.env)&&!['/ai-settle','/ai-release'].includes(route))
+          return {ok:false,status:503,reason:'paused'};
+        if(route==='/public')return admit(sql,now,msg,cap,ai);
+        if(route==='/public-budget')return reservePublic(sql,now,msg,cap,ai);
+        return aiOperation(sql,now,ai,route.slice(4),msg);
+      });
       return Response.json(result,{status:result.ok?200:result.status||429});
     }
     if (route === '/cache') return Response.json(this.storage.transactionSync(() => cacheOperation(sql,msg)));
@@ -66,8 +67,7 @@ export class ResearchUsage {
     const now = Date.now(),
       date = new Date(now),
       day = date.toISOString().slice(0, 10),
-      month = day.slice(0, 7),
-      cap = limits(this.env);
+      month = day.slice(0, 7);
     const dayEnd = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
     const monthEnd = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
     const window = Math.floor(now / 600000);
@@ -76,12 +76,16 @@ export class ResearchUsage {
       const used = k => this.sql.exec('SELECT n FROM usage WHERE bucket=?', k).toArray()[0]?.n || 0;
       const charge = (k, n, end) => this.sql.exec(
         'INSERT INTO usage VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET n=n+excluded.n', k, n, end);
+      const hold='pub:hold:'+msg.sessionId;
+      // Admission already charged the public burst window. Require the same
+      // unexpired session for every transfer from a hold to a spend.
+      if(publicSite&&(!enabled(this.env)||!used('pub:active:'+msg.sessionId)||used(hold)<count||
+        (phase!=='start'&&count!==1)||dayEnd-now<=60000))return {ok:false,reason:'paused'};
       const buckets = [
         ['m' + month, count, cap.month, monthEnd],
-        ['d' + day, count, cap.day, dayEnd],
-        ['w' + window, phase==='start'?1:0, cap.window, (window + 1) * 600000]
+        ['w' + window, !publicSite&&phase==='start'?1:0, cap.window, (window + 1) * 600000]
       ];
-      const names = ['Monthly Tavily credits', 'Daily Tavily credits', 'Comparison starts per 10 minutes'];
+      const names = ['Monthly Tavily credits', 'Comparison starts per 10 minutes'];
       const reasons = [];
       for (const [index, [key, need, limit, end]] of buckets.entries()) {
         const left = Math.max(0, limit - used(key));
@@ -95,6 +99,12 @@ export class ResearchUsage {
           charge(k,n,end);
           charged.push(k);
         }
+      }
+      if(phase!=='start'&&count){
+        // Retain daily history for reconciliation and rollback, never as a limit.
+        charge('d'+day,count,dayEnd);
+        charged.push('d'+day);
+        if(publicSite)sql('UPDATE usage SET n=n-? WHERE bucket=?',count,hold);
       }
       return {ok:true, charged};
     });

@@ -87,7 +87,7 @@ function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit,pu
     publicFree?publicEstimateCap-publicEstimate:Infinity));
   const calls=legacy+billable.length;
   const allowance={
-    ai:{label:'Daily AI calls (used and reserved)',limit:callCap,remaining:Math.max(0,callCap-calls),resetAt,
+    ai:{label:'Daily AI calls (used and reserved)',limit:publicFree?null:callCap,remaining:publicFree?null:Math.max(0,callCap-calls),resetAt,
       used:calls-pending.length,reserved:pending.length,note:pending.length+' unused stage slots held; '+uncertain.length+' dispatched or uncertain.'+(slots.some(x=>x.day!==day)?' Includes recent cross-midnight calls.':'')},
     aiNeurons:{label:'Conservative daily Neuron headroom',limit:neuronCap,remaining,resetAt,
       ...(d.checked_ms!=null?{checkedAt:new Date(d.checked_ms).toISOString()}:{}),
@@ -102,7 +102,7 @@ function state(sql,now,{callCap,neuronCap=dailyNeuronCap,snapshot,legacyAudit,pu
 }
 function denied(s,required){
   const blocked=[];
-  if(required.calls>s.allowance.ai.remaining)blocked.push('ai');
+  if(s.allowance.ai.remaining!==null&&required.calls>s.allowance.ai.remaining)blocked.push('ai');
   if(required.neurons>s.allowance.aiNeurons.remaining||s.reason)blocked.push('aiNeurons');
   return blocked.length?{ok:false,status:s.reason?503:429,blockedBy:blocked,allowance:s.allowance,
     error:blocked.map(k=>k==='aiNeurons'&&s.reason?s.reason:
@@ -145,7 +145,7 @@ export function aiOperation(sql,now,settings,op,msg={}){
     // the current slot exactly fills the budget.
     if(Math.ceil(a.localCharged+a.reservedNeurons+a.accountUsed)>(settings.neuronCap??dailyNeuronCap)||
        settings.publicFree&&a.publicEstimate>publicEstimateCap||
-       s.allowance.ai.used+s.allowance.ai.reserved>settings.callCap)
+       (!settings.publicFree&&s.allowance.ai.used+s.allowance.ai.reserved>settings.callCap))
       return invalid('The combined AI allowance no longer covers this reservation.',429);
     sql("UPDATE df_ai_slots SET state='dispatched',updated_ms=? WHERE session_id=? AND slot_key=?",now,msg.sessionId,msg.key);
     return {ok:true};

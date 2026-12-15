@@ -1,4 +1,4 @@
-import {enabled,human,visitor} from './public-access.js';
+import {enabled,human,visitor,comparisonCredits} from './public-access.js';
 import {freeSearchBudget} from './tavily-budget.js';
 import {purchaseConditions,purchaseProfiles,performanceFocuses,focusFor,purchaseTarget,researchTopics} from '../public/lib/research-plan.js';
 import {checkAnalysis,model as analysisModel} from './analysis.js';
@@ -150,7 +150,7 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
         }
       }
       const stages=[];
-      let ready=false, reservation=null;
+      let ready=false, reservation=publicRun?.reservation??null;
       const append=entry=>{stages.push(entry);recordStages?.(stages);};
       if(run.retainedSources) append({stage:'Cached evidence checkpoint',status:'reused',tavilyCredits:0,workersAICalls:0});
       async function ensureReservation(readiness) {
@@ -164,6 +164,7 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
         if(reservation){
           await run.post('ai-release',{sessionId:requestId});
           reservation=null;
+          if(publicRun)publicRun.reservation=null;
         }
       }
       async function runAI(model,input,record,key) {
@@ -350,7 +351,14 @@ export function createWorker(provider = tavily, { publicRun, getAllowance, repor
 // owns the research work so database calls stay local to its request.
 const failures={
   security:'The browser security check failed. Refresh the page and check that Cloudflare is allowed.',
-  balance:'The free search balance could not be verified. No search started.',
+  balance:'The free search balance could not be verified. Try again in a minute.',
+  search:'Live research is paused because the remaining monthly search credits cannot cover another comparison.',
+  ai:'Live research is paused because the daily AI budget cannot safely cover another comparison.',
+  reset:'Live research is paused briefly for the daily AI reset. Try again in a minute.',
+  paused:'Live research is paused. Please try again later.',
+  busy:'Another comparison is running. Try again when it finishes.',
+  cooldown:'Several comparisons started recently on this network or site. Try again in ten minutes.',
+  duplicate:'This request has already been submitted. Check your open reports.',
   storage:'The research allowance or cache could not be opened.',
   readiness:'AI readiness failed. No new search was sent.',
   processing:'Research stopped during processing. Some usage may count.',
@@ -382,12 +390,23 @@ export class ResearchUsage extends Ledger {
           uncertain:stages.filter(s=>s.tavilyCredits===null&&s.reservedCredits).length}));
       },
       async begin(stub,id){
-        const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
-        const res=await post({id,visitor:identity});
-        if(!res.ok)return res.status===409?json({error:'Another comparison is running. Try later.'},409):
-          res.status===429?json({error:'Daily limit or duplicate request. Limits reset at midnight UTC.'},429):fail('storage');
-        release=()=>post({id,finish:true});
-        if(await freeSearchBudget(env,8))return fail('balance');
+        const post=(route,data)=>stub.fetch('https://usage/'+route,{method:'POST',body:JSON.stringify(data)});
+        const res=await post('public',{id,visitor:identity});
+        if(!res.ok)return fail((await res.json()).reason||'storage',res.status);
+        release=async()=>{
+          try{
+            if(this.reservation)await post('ai-release',{sessionId:id});
+          }finally{await post('public',{id,finish:true});}
+        };
+        const snapshot={};
+        const error=await freeSearchBudget(env,comparisonCredits,fetch,snapshot);
+        // A verified low reading can update the ledger. Other failures must
+        // never present a usable snapshot to the reservation transaction.
+        const held=await post('public-budget',{id,snapshot:!error||error.status===429?snapshot:null});
+        const result=await held.json();
+        if(!held.ok)return fail(result.reason||'storage',held.status);
+        this.reservation=result;
+        if(error)return fail('balance');
       },
       async finish(){if(release)await release().catch(()=>{});}
     };
@@ -405,8 +424,18 @@ export default {
       return ['GET','HEAD'].includes(request.method)?env.ASSETS.fetch(request):json({error:'Read only'},405);
     try{
       if(path==='/api/health'&&request.method==='GET'){
-        const liveResearch=enabled(env)&&origin===env.PUBLIC_ORIGIN;
-        return json({status:'ok',liveResearch,...(liveResearch&&{siteKey:env.TURNSTILE_SITE_KEY})});
+        const paused=reason=>json({status:'ok',liveResearch:false,...(reason&&{message:failures[reason]||failures.paused})});
+        if(!enabled(env)||origin!==env.PUBLIC_ORIGIN)return paused();
+        try{
+          // Read local headroom only. A page view never triggers Turnstile,
+          // Tavily or Workers AI, and cannot claim a comparison.
+          const stub=env.RESEARCH_USAGE.get(env.RESEARCH_USAGE.idFromName('shared-v1'));
+          const response=await stub.fetch('https://usage/public',{method:'POST',
+            body:JSON.stringify({probe:true,visitor:await visitor(request,env)})});
+          const check=await response.json();
+          if(!response.ok||check.ok!==true)return paused(check.reason||'paused');
+          return json({status:'ok',liveResearch:true,siteKey:env.TURNSTILE_SITE_KEY});
+        }catch{return paused('paused');}
       }
       if(path!=='/api/research'||request.method!=='POST'||request.headers.get('origin')!==origin||
         origin!==env.PUBLIC_ORIGIN||!enabled(env)||request.headers.get('sec-fetch-site')!=='same-origin')return fail('security',403);

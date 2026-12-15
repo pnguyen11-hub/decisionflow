@@ -27,8 +27,8 @@ import {
 import {archive} from './lib/demo.js';
 if(document.querySelector('meta[name="df-private"]')?.content==='connected')
   main.querySelector('.intro').textContent='Compare public sources and your own notes. Research may miss prices, reviews or important details.';
-let siteKey;
-let home = main.innerHTML;
+let siteKey, pauseMessage;
+const home = main.innerHTML;
 let recovered;
 let current = null,
   refreshDraft = null,
@@ -50,7 +50,7 @@ function route() {
         settings
       };
       location.hash = 'report/' + report.id;
-    }, refreshDraft,siteKey);
+    }, refreshDraft,siteKey,pauseMessage);
     refreshDraft = null;
   } else if (page === 'library') {
     current = null;
@@ -90,6 +90,8 @@ function route() {
   } else {
     identity('Research workspace');
     main.innerHTML = home;
+    if(siteKey)main.querySelector('.intro').textContent='Research two options while free search credits and AI capacity are available, or compare your own notes.';
+    else if(pauseMessage)main.querySelector('.intro').textContent=pauseMessage+' Compare your own notes or explore a saved example.';
   }
   if (focusSource) {
     const el = document.getElementById('source-' + focusSource);
@@ -111,19 +113,26 @@ document.querySelector('.skip').onclick = e => {
   e.preventDefault();
   main.focus();
 };
+// Recheck when entering the workspace, including after a previous report.
+// Opening a saved example or the library does not wait on live availability.
+let navigation=0;
+async function navigate(){
+  const sequence=++navigation;
+  if(location.protocol==='https:'&&!document.querySelector('meta[name="df-private"]')&&
+    ['', 'home','new'].includes(location.hash.slice(1).split('/')[0])){
+    let status;
+    try{
+      status=await (await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3000)})).json();
+    }catch{}
+    if(sequence!==navigation)return;
+    siteKey=status?.liveResearch===true&&status.siteKey||undefined;
+    pauseMessage=siteKey?undefined:status?.message||'Live research is currently unavailable.';
+  }
+  route();
+}
 async function start() {
   if(new URLSearchParams(location.search).get('from')==='presentation')
     document.getElementById('deck-return').hidden=false;
-  if(location.protocol==='https:'&&!document.querySelector('meta[name="df-private"]')){
-    try{
-      const status=await (await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3000)})).json();
-      if(status.liveResearch===true&&status.siteKey){
-        siteKey=status.siteKey;
-        main.querySelector('.intro').textContent='Research two options online while daily space lasts, or compare your own notes. Sources may be incomplete or out of date.';
-        home=main.innerHTML;
-      }
-    }catch{}
-  }
   if (document.querySelector('meta[name="df-private"]')?.content === 'recovered') {
     try {
       const response = await fetch('/api/recovered', {cache:'no-store'});
@@ -141,7 +150,7 @@ async function start() {
       return;
     }
   }
-  window.addEventListener('hashchange', route);
-  route();
+  window.addEventListener('hashchange', navigate);
+  await navigate();
 }
 start();

@@ -67,6 +67,7 @@ function bindings(extra = {}) {
       fetch: (u, opt) => ledger.fetch(new Request(u, opt))
     })
   };
+  Object.defineProperty(env,'testDB',{value:db});
   return env;
 }
 const request = (body = {
@@ -151,10 +152,9 @@ test('persistent reservations enforce the cap across Worker instances, including
     MONTHLY_SEARCH_CAP: 900000
   }).month, 800);
 });
-test('AI has a separate ceiling; reading report and priority changes spend nothing', async () => {
+test('cached reports and priority changes spend no additional AI calls', async () => {
   let ai = 0;
   const env = bindings({
-    DAILY_AI_CAP: '4',
     AI: {
       run: async (_,input) => {
         ai++;
@@ -252,7 +252,7 @@ test('unexpected Search billing stops immediately and debits reported usage even
   for(const [status,credits] of [[200,2],[429,2],[429,1],[200,1.5],[200,'invalid']]){
     current=Response.json({usage:{credits},results:[]},{status});
     calls=0;
-    const env=bindings({MONTHLY_SEARCH_CAP:4,DAILY_SEARCH_CAP:4});
+    const env=bindings({MONTHLY_SEARCH_CAP:4});
     await assert.rejects(readStream(await createWorker(tavily).fetch(request(),env),()=>{}),/unexpected credit usage|rejected/);
     assert.equal(calls,1);
     const remaining=typeof credits==='number'?4-Math.ceil(credits):3;
@@ -260,7 +260,7 @@ test('unexpected Search billing stops immediately and debits reported usage even
       method:'POST',body:JSON.stringify({phase:'start',count:n})});
     const blocked=await balance(remaining+1);
     assert.equal(blocked.status,429);
-    assert.match((await blocked.json()).error,/Monthly Tavily credits.*Daily Tavily credits/);
+    assert.match((await blocked.json()).error,/Monthly Tavily credits/);
     assert.equal((await balance(remaining)).status,200);
   }
 });
@@ -294,14 +294,14 @@ function publicRequest(extra={},headers={}){
  origin:'https://app.example','sec-fetch-site':'same-origin','cf-connecting-ip':'192.0.2.5','x-turnstile':'token',...headers});
  r.headers.delete('Authorization');r.cf={};return r;
 }
-function fakePublic(t,account={},status=200){
+function fakePublic(t,account={},status=200,key={usage:0,limit:1000},fixtures=sampleOptions){
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
    calls.push(url);
    if(url.endsWith('/siteverify'))return Response.json({success:opts.body.get('response')==='token',action:'research',hostname:'app.example'});
-   if(url.endsWith('/usage'))return Response.json({account:{current_plan:'Researcher',plan_usage:0,plan_limit:1000,paygo_limit:0,paygo_usage:0,...account},key:{usage:0,limit:1000}});
+   if(url.endsWith('/usage'))return Response.json({account:{current_plan:'Researcher',plan_usage:0,plan_limit:1000,paygo_limit:0,paygo_usage:0,...account},key});
    if(status!==200)return new Response('private-test-secret',{status});
-   const o=sampleOptions[opts.body.includes('Elm')?0:1];
+   const o=fixtures[opts.body.includes('Elm')?0:1];
    return Response.json({results:[{title:o.name,url:o.url,content:'Floor area: 550 sq ft.'}],usage:{credits:1}});
  });
  return calls;
@@ -316,41 +316,198 @@ test('public worker enforces origin, operator switch, free plan, token and two o
  assert.ok((await publicWorker.fetch(r,publicEnv())).status>=400);
  assert.ok(calls.every(u=>u.endsWith('/siteverify')));
 });
-test('public atomic daily counters serialize starts and stop duplicate, visitor and global overuse',async()=>{
- const stub=publicEnv().RESEARCH_USAGE.get();
- const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
+const postLedger=(env,route,data={})=>env.RESEARCH_USAGE.get().fetch('https://usage/'+route,
+  {method:'POST',body:JSON.stringify(data)});
+async function health(env,ip='192.0.2.5'){
+  const req=new Request('https://app.example/api/health',{headers:{'cf-connecting-ip':ip}});
+  req.cf={};
+  const response=await publicWorker.fetch(req,env);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const data=await response.json();
+  assert.ok(Object.keys(data).every(k=>['status','siteKey','liveResearch','message'].includes(k)));
+  assert.equal(!!data.siteKey,data.liveResearch);
+  return data;
+}
+const clock=t=>t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-15T02:00:00Z')});
+const readBucket=(env,name)=>env.testDB.prepare('SELECT n FROM usage WHERE bucket=?').get(name)?.n;
+const seed=(env,name,value)=>env.testDB.prepare('INSERT INTO usage VALUES(?,?,?)').run(name,value,Date.now()+86400000);
+test('simultaneous public starts serialize, block duplicates and expire short network and site bursts',async t=>{
+ clock(t);
+ const env=publicEnv();
+ const post=data=>postLedger(env,'public',data);
  const start=visitor=>({visitor,id:crypto.randomUUID()});
  const group=Array.from({length:12},()=>start('a'));
  const responses=await Promise.all(group.map(post));
  assert.equal(responses.filter(r=>r.ok).length,1);
  const winner=group[responses.findIndex(r=>r.ok)];
+ assert.match((await health(env)).message,/running/);
  await post({...winner,finish:true});
- assert.equal((await post(winner)).status,429);
- for(let i=1;i<10;i++){
-   const run=start(i===1?'a':'other'+i);
+ assert.equal((await post(winner)).status,409);
+ for(const who of ['a','b']){
+   const run=start(who);
    assert.ok((await post(run)).ok);await post({...run,finish:true});
    assert.equal((await post(start('a'))).status,429);
  }
  assert.equal((await post(start('new'))).status,429);
+ assert.match((await health(env)).message,/ten minutes/);
+ t.mock.timers.tick(600001);
+ assert.equal((await post(winner)).status,409);
+ assert.ok((await post(start('a'))).ok);
 });
-test('a controlled release may tighten but never raise public admission or provider budgets',async()=>{
- const stub=publicEnv({PUBLIC_START_CAP:'1'}).RESEARCH_USAGE.get();
- const post=data=>stub.fetch('https://usage/public',{method:'POST',body:JSON.stringify(data)});
- const one={visitor:'a',id:crypto.randomUUID()};
- assert.ok((await post(one)).ok);
- assert.ok((await post({...one,finish:true})).ok);
- assert.equal((await post({visitor:'b',id:crypto.randomUUID(),startCap:10})).status,429);
- assert.equal(limits({PUBLIC_START_CAP:'invalid'}).starts,0);
- const over=limits(publicEnv({PUBLIC_START_CAP:'25',DAILY_AI_CAP:'60',DAILY_SEARCH_CAP:'600',MONTHLY_SEARCH_CAP:'1000'}));
- assert.deepEqual([over.starts,over.ai,over.day,over.month],[10,40,24,800]);
- const testLimits=limits(publicEnv({PUBLIC_START_CAP:'1',DAILY_AI_CAP:'4',DAILY_SEARCH_CAP:'8',MONTHLY_SEARCH_CAP:'600'}));
- assert.deepEqual([testLimits.starts,testLimits.ai,testLimits.day,testLimits.month],[1,4,8,600]);
+test('old deployment settings and spent daily records no longer block same-day public research',async t=>{
+ clock(t);
+ const env=publicEnv({PUBLIC_START_CAP:'1',DAILY_AI_CAP:'4',DAILY_SEARCH_CAP:'8',MONTHLY_SEARCH_CAP:'600'});
+ const options=structuredClone(sampleOptions);
+ const calls=fakePublic(t,{},200,{limit:null},options);
+ const day=Math.floor(Date.now()/86400000);
+ seed(env,'pub:all:'+day,10);
+ seed(env,'d2026-12-15',24);
+ seed(env,'m2026-12',8);
+ for(let i=0;i<12;i++){
+   assert.equal((await health(env)).liveResearch,true);
+   options.forEach((o,j)=>o.name=sampleOptions[j].name+' '+(i+1));
+   const result=await publicWorker.fetch(publicRequest({options}),env);
+   assert.equal(result.status,200);
+   const report=await readStream(result,()=>{});
+   assert.equal(report.rows.area.o1.value,550);
+   if(i%2===1)t.mock.timers.tick(600001);
+ }
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,12);
+ assert.equal(calls.filter(u=>u.endsWith('/search')).length,48);
+ assert.equal(readBucket(env,'pub:all:'+day),22);
+ assert.equal(readBucket(env,'d2026-12-15'),72);
+ assert.equal(readBucket(env,'m2026-12'),56);
+ const {allowance}=await (await postLedger(env,'ai-status')).json();
+ assert.equal(allowance.ai.used,36);
+ assert.match((await health(env)).message,/daily AI/);
+ assert.equal(allowance.ai.remaining,null);
+ assert.equal(allowance.aiNeurons.reservedNeurons,0);
 });
-test('public use fails closed on insufficient balance, no extra attempts or forwarded IP bypass',async t=>{
- const calls=fakePublic(t,{plan_usage:993}),env=publicEnv();
- for(let i=0;i<3;i++)assert.equal((await publicWorker.fetch(publicRequest({},{'x-forwarded-for':'192.0.2.'+i}),env)).status,i===2?429:503);
- assert.equal(calls.filter(u=>u.endsWith('/usage')).length,2);
+test('public monthly share and short-term rate can only be tightened, and old daily settings are inert',()=>{
+ const env=publicEnv({PUBLIC_START_CAP:'0',DAILY_AI_CAP:'0',DAILY_SEARCH_CAP:'0',MONTHLY_SEARCH_CAP:'1000',TEN_MINUTE_RUN_CAP:9});
+ assert.deepEqual(limits(env),{month:600,window:3});
+ assert.deepEqual(limits({...env,MONTHLY_SEARCH_CAP:12,TEN_MINUTE_RUN_CAP:1}),{month:12,window:1});
+ assert.deepEqual(limits({...env,MONTHLY_SEARCH_CAP:'bad',TEN_MINUTE_RUN_CAP:-1}),{month:0,window:0});
+});
+test('live availability is non-consuming and observes the full search ceiling including prior usage',async t=>{
+ clock(t);
+ const calls=fakePublic(t),env=publicEnv();
+ seed(env,'m2026-12',592);
+ for(let i=0;i<4;i++)assert.equal((await health(env)).liveResearch,true);
+ assert.equal(calls.length,0);
+ await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal(readBucket(env,'m2026-12'),596);
+ assert.equal(env.testDB.prepare("SELECT count(*) AS n FROM usage WHERE bucket LIKE 'pub:hold:%'").get().n,0);
+ assert.match((await health(env)).message,/monthly search/);
+ assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,1);
+ assert.equal(calls.filter(u=>u.endsWith('/search')).length,4);
+});
+test('insufficient account capacity blocks before AI or search and suppresses repeated checks',async t=>{
+ const calls=fakePublic(t,{plan_usage:793}),env=publicEnv({AI:{run:()=>assert.fail()}});
+ for(let i=0;i<3;i++)assert.equal((await publicWorker.fetch(publicRequest({},{'x-forwarded-for':'192.0.2.'+i}),env)).status,429);
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,1);
  assert.equal(calls.filter(u=>u.endsWith('/search')).length,0);
+ assert.match((await health(env)).message,/monthly search/);
+});
+test('safe account boundary admits exactly one full hold even with delayed provider totals',async t=>{
+ const calls=fakePublic(t,{plan_usage:792}),env=publicEnv();
+ await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal((await health(env)).liveResearch,false);
+ assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,1);
+});
+test('key balance below eight or a provider limit below plan size blocks safely',async t=>{
+ for(const [account,key] of [[{},{usage:93,limit:100}],[{plan_limit:100,plan_usage:93},{limit:null}]]){
+   const calls=fakePublic(t,account,200,key),env=publicEnv();
+   assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+   assert.deepEqual(calls.map(u=>u.split('/').pop()),['siteverify','usage']);
+   assert.equal((await health(env)).liveResearch,false);
+   t.mock.restoreAll();
+ }
+});
+test('missing verification or paid overage pauses briefly without leaking a balance or making a paid request',async t=>{
+ clock(t);
+ const account={paygo_limit:1},calls=fakePublic(t,account),env=publicEnv();
+ assert.equal((await publicWorker.fetch(publicRequest(),env)).status,503);
+ assert.match((await health(env)).message,/could not be verified/);
+ assert.equal(calls.length,2);
+ t.mock.timers.tick(60001);
+ account.paygo_limit=0;
+ await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,2);
+});
+test('public AI stops before research when 476 Neurons no longer fit, including the UTC reset guard',async t=>{
+ clock(t);
+ const env=publicEnv({DECISIONFLOW_AI_ACCOUNT_SNAPSHOT:JSON.stringify({used:7525,freePlan:true,exclusive:true,checkedAt:new Date().toISOString()})});
+ const calls=fakePublic(t);
+ assert.match((await health(env)).message,/daily AI/);
+ assert.equal((await publicWorker.fetch(publicRequest(),env)).status,429);
+ assert.ok(calls.every(u=>u.endsWith('/siteverify')));
+ t.mock.timers.tick(Date.parse('2026-12-15T23:59:30Z')-Date.now());
+ assert.match((await health(env)).message,/reset/);
+ t.mock.timers.tick(31000);
+ assert.equal((await health(env)).liveResearch,true);
+});
+test('full holds commit together, reject unowned transfers and never refund uncertain calls',async t=>{
+ clock(t);
+ const env=publicEnv({MONTHLY_SEARCH_CAP:8}),id=crypto.randomUUID(),visitor='a';
+ const post=(route,data)=>postLedger(env,route,data);
+ const snapshot={tavily:{limit:1000,remaining:863,resetAt:'2027-01-01T00:00:00Z'}};
+ assert.ok((await post('public',{id,visitor})).ok);
+ env.testDB.exec("CREATE TRIGGER fail_hold BEFORE INSERT ON usage WHEN NEW.bucket LIKE 'pub:hold:%' BEGIN SELECT RAISE(ABORT,'test hold rollback'); END");
+ await assert.rejects(post('public-budget',{id,snapshot}),/test hold rollback/);
+ assert.equal(env.testDB.prepare('SELECT count(*) AS n FROM df_ai_slots').get().n,0);
+ assert.equal(readBucket(env,'pub:hold:'+id),undefined);
+ env.testDB.exec('DROP TRIGGER fail_hold');
+ const held=await (await post('public-budget',{id,snapshot})).json();
+ assert.equal(held.slots.length,4);
+ assert.equal(held.slots.reduce((total,x)=>total+x.estimate,0),476);
+ assert.equal(readBucket(env,'pub:hold:'+id),8);
+ assert.equal((await post('public-budget',{id,snapshot})).status,409);
+ const spend=sessionId=>post('reserve',{phase:'search',count:1,sessionId});
+ assert.equal((await spend(crypto.randomUUID())).status,429);
+ assert.ok((await spend(id)).ok);
+ assert.equal(readBucket(env,'pub:hold:'+id),7);
+ assert.equal(readBucket(env,'m2026-12'),1);
+ assert.ok((await post('ai-dispatch',{sessionId:id,key:'readiness'})).ok);
+ t.mock.timers.tick(600001);
+ assert.equal((await spend(id)).status,429);
+ assert.equal(readBucket(env,'m2026-12'),1);
+ assert.match((await health(env)).message,/monthly search/);
+ const {allowance}=await (await post('ai-status')).json();
+ assert.equal(allowance.aiNeurons.reservedNeurons,0);
+ assert.equal(allowance.aiNeurons.uncertainNeurons,held.slots[0].estimate);
+});
+test('a failed readiness check releases only unused holds, and a duplicate cannot repeat it',async t=>{
+ clock(t);
+ const calls=fakePublic(t),env=publicEnv({AI:{run:async()=>{throw Error('private-test-secret');}}});
+ const requestId=crypto.randomUUID();
+ const res=await publicWorker.fetch(publicRequest({requestId}),env);
+ await assert.rejects(readStream(res,()=>{}),/AI readiness failed/);
+ assert.equal((await publicWorker.fetch(publicRequest({requestId}),env)).status,409);
+ assert.equal(readBucket(env,'pub:hold:'+requestId),undefined);
+ assert.equal(readBucket(env,'m2026-12'),undefined);
+ assert.equal((await health(env)).liveResearch,true);
+ const {allowance}=await (await postLedger(env,'ai-status')).json();
+ assert.ok(allowance.aiNeurons.uncertainNeurons>0);
+ assert.equal(allowance.aiNeurons.reservedNeurons,0);
+ assert.equal(calls.filter(u=>u.endsWith('/search')).length,0);
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,1);
+});
+test('provider credit lag cannot restore a previously observed account or key limit',async t=>{
+ clock(t);
+ const key={limit:200,usage:188},account={plan_usage:788},calls=fakePublic(t,account,200,key);
+ const env=publicEnv();
+ await readStream(await publicWorker.fetch(publicRequest(),env),()=>{});
+ assert.equal((await health(env)).liveResearch,true);
+ key.usage=0;account.plan_usage=0;
+ const options=sampleOptions.map(o=>({...o,name:o.name+' annex'}));
+ await readStream(await publicWorker.fetch(publicRequest({options}),env),()=>{});
+ assert.equal(readBucket(env,'pub:ceiling:2026-12'),12);
+ t.mock.timers.tick(600001);
+ assert.match((await health(env)).message,/monthly search/);
+ assert.equal(calls.filter(u=>u.endsWith('/usage')).length,2);
 });
 test('public report works without private code or account reading',async t=>{
  const calls=fakePublic(t);let ai=0;

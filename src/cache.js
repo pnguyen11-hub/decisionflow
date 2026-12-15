@@ -49,7 +49,9 @@ export function boundedResults(hits) {
 }
 export async function prepareRun(stub, plan, options, profile, id, cacheOnly=false, allowExtract=false, reuseCachedExtracts, currentPlanOnly=false, interests={}) {
   const post = async (route, data) => {
-    const res = await stub.fetch('https://usage/' + route, { method: 'POST', body: JSON.stringify(data) });
+    const res = await stub.fetch('https://usage/' + route, { method: 'POST', body: JSON.stringify(
+      route==='reserve'?{...data,sessionId:id}:data
+    ) });
     const result = await res.json();
     if (!res.ok)
       throw Object.assign(Error(result.error || 'Could not check the research allowance.'), {

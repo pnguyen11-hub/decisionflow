@@ -31,11 +31,8 @@ PUBLIC_ORIGIN = "https://decisionflow.pnguyen11.workers.dev"
 # Explicitly override an inherited switch. Keep the original seven-day
 # expiry and credentials in the Worker environment, outside the repository.
 PUBLIC_RESEARCH = "on"
-# Conservative ceilings for the controlled release. Existing daily counters
-# and the shared SQLite namespace remain in place across versions.
-PUBLIC_START_CAP = "1"
-DAILY_SEARCH_CAP = "8"
-DAILY_AI_CAP = "4"
+# Keep the existing public share of the free monthly balance. Admission
+# checks a full comparison against the ledger and provider headroom.
 MONTHLY_SEARCH_CAP = "600"
 WORKERS_PLAN = "free"
 TAVILY_PAYGO = "disabled"
