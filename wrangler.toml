@@ -25,12 +25,12 @@ new_sqlite_classes = ["ResearchUsage"]
 [build]
 command = "node scripts/prepare-assets.js"
 
-# Safe release defaults. Live activation requires a separately approved version.
+# Controlled classroom release. Set PUBLIC_RESEARCH to "off" to pause early.
 [vars]
 PUBLIC_ORIGIN = "https://decisionflow.pnguyen11.workers.dev"
 # Explicitly override an inherited switch. Keep the original seven-day
 # expiry and credentials in the Worker environment, outside the repository.
-PUBLIC_RESEARCH = "off"
+PUBLIC_RESEARCH = "on"
 # Conservative ceilings for the controlled release. Existing daily counters
 # and the shared SQLite namespace remain in place across versions.
 PUBLIC_START_CAP = "1"
