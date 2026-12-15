@@ -1,4 +1,6 @@
-# DecisionFlow V1.1 Beta
+# FindYourFit V1.1 Beta
+
+Your options. Your priorities. Your decision.
 
 A comparison tool by Phu Thanh Nguyen for BMIS 235 at Gonzaga University.
 
@@ -26,4 +28,4 @@ npm run build
 npm test
 ```
 
-The build copies the local PDF and OCR dependencies into the public assets and keeps the three problem lines in the deck synchronized with the home page. Only the public asset directory is served. Provider credentials stay on the server. Research needs a valid, time-limited free-plan confirmation, the operator switch, the configured site origin, Turnstile, Workers AI and the shared SQLite-backed Durable Object. No credentials are needed for the example reports or tests.
+The build copies the local PDF and OCR dependencies into the public assets and validates the separate classroom and homepage problem statements. Only the public asset directory is served. Provider credentials stay on the server. Research needs a valid, time-limited free-plan confirmation, the operator switch, the configured site origin, Turnstile, Workers AI and the shared SQLite-backed Durable Object. No credentials are needed for the example reports or tests.

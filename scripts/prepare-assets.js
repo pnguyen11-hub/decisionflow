@@ -31,13 +31,11 @@ const dir = (await readdir(language)).filter(n => n.startsWith('4.0.0')).sort((a
 if (!dir) throw Error('Install the English OCR language package.');
 await cp(path.join(language, dir, 'eng.traineddata.gz'), path.join(dest, 'eng.traineddata.gz'));
 
-// Keep the presentation in sync with the student's exact homepage text.
-const {readFile,writeFile}=await import('node:fs/promises');
-const page='public/presentation.html';
-const homepage=await readFile('public/index.html','utf8');
-const problem=homepage.match(/<div class="lines" id="problem-lines">[\s\S]*?<\/div>/)?.[0];
-const deck=await readFile(page,'utf8');
-const block=/<!-- problem -->[\s\S]*?<!-- end problem -->/;
-if(!problem || problem.match(/<p>/g)?.length!==3 || !block.test(deck))throw Error('Check the three problem lines.');
-const updated=deck.replace(block,()=>'<!-- problem -->'+problem+'<!-- end problem -->');
-if(updated!==deck)await writeFile(page,updated);
+// The homepage retains the full assignment text. The classroom deck uses
+// shorter, separately approved wording. Validate both without rewriting either.
+const {readFile}=await import('node:fs/promises');
+for(const page of ['public/index.html','public/presentation.html']){
+  const html=await readFile(page,'utf8');
+  const problem=html.match(/<div class="lines" id="problem-lines">[\s\S]*?<\/div>/)?.[0];
+  if(problem?.match(/<p>/g)?.length!==3)throw Error('Check the three problem lines in '+page);
+}

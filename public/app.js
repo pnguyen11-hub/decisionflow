@@ -145,7 +145,7 @@ async function start() {
         history.replaceState(null, '', '#report/' + report.id);
       }
     } catch {
-      mount(main, html`<div class="wrap page"><h1>Unable to open the recovered report.</h1><p>Choose the JSON report produced by DecisionFlow and reopen the private preview.</p></div>`);
+      mount(main, html`<div class="wrap page"><h1>Unable to open the recovered report.</h1><p>Choose the JSON report produced by FindYourFit and reopen the private preview.</p></div>`);
       focusTitle();
       return;
     }

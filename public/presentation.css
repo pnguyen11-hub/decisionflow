@@ -1,27 +1,173 @@
-.wrap { width:min(92%,1600px) }
-.nav { min-height:76px; height:auto; gap:16px; padding-block:2vh }
-.brand { font-size:clamp(1.4rem,3.2vw,3.6rem); letter-spacing:-.04em }
-.course { margin-left:auto; color:var(--muted); font-size:clamp(1rem,1.6vw,1.8rem); font-weight:600 }
-main section { padding-block:4vh; outline:none; scroll-margin-top:20vh }
-#start { display:grid; grid-template-columns:1.7fr 1fr; align-items:center; gap:5%; min-height:82vh }
-#takeaways, #takeaways:target + #start { display:none }
-#takeaways:target { display:block; max-width:1200px; margin:auto }
-main h1, #lessons { font-size:clamp(2rem,3.4vw,4rem); margin:6px 0 3vh; letter-spacing:-.05em }
-main .lines { display:grid; gap:2.6vh }
-main .lines p { flex-direction:column; gap:5px; padding:0 0 0 1.2em; border:0; border-left:4px solid var(--blue) }
-main .lines p b { color:var(--blue); font-size:clamp(1rem,1.5vw,1.7rem) }
-main .lines p span { font-size:clamp(1rem,min(1.47vw,2.55vh),1.65rem); line-height:1.38; color:var(--ink) }
-main nav { display:grid; gap:3vh }
-main nav a { display:flex; flex-direction:column; justify-content:center; position:relative; padding:2.4vw; min-height:25vh; border:1px solid var(--line); border-radius:24px; background:var(--paper); box-shadow:var(--shadow); text-decoration:none; color:var(--ink) }
-main nav a:first-child { background:var(--primary); color:var(--on-primary); border-color:transparent }
-main nav a:hover { outline:3px solid var(--blue); outline-offset:4px }
-main nav span { position:absolute; top:12%; right:8%; font-size:1.8rem }
-main nav h2 { font-size:clamp(1.5rem,3vw,3.6rem); margin:16px 0 8px }
-main nav p { font-size:clamp(1rem,1.4vw,1.6rem); line-height:1.4; max-width:29ch }
-#takeaways .button { margin-top:4vh }
-@media(max-width:800px) {
-  #start { grid-template-columns:1fr; gap:28px }
-  .nav { flex-wrap:wrap; gap:8px }
-  .course { order:3; width:100% }
-  main nav a { min-height:140px; padding:24px }
+/* One shared frame keeps the title and margins in place between slides. */
+body {
+  --gutter: clamp(20px, 2vw, 42px);
+  --heading-gap: clamp(14px, 4.16svh, 45px);
+  --slide-gap: clamp(20px, 4svh, 50px);
+  --frame: 1.15svh;
+  background: color-mix(in srgb, var(--bg) 40%, #000);
+  padding: var(--frame) 1.8vw
+}
+:root[data-theme=light] body { background: var(--tint) }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme=dark]) body { background: var(--tint) }
+}
+.deck {
+  min-height: calc(100svh - 2 * var(--frame));
+  padding-inline: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-radius: clamp(18px, 2vw, 42px)
+}
+.wrap { width: min(100%, 2000px); margin: 0 auto }
+.nav { height: clamp(70px, 14.6svh, 172px); gap: 1.4vw }
+.nav .brand { font-size: clamp(1.25rem, min(2vw, 3.7svh), 2.6rem); letter-spacing: -.024em }
+.course { margin-left: auto; color: var(--muted); font-size: clamp(1rem, min(1.75vw, 3.2svh), 2.2rem) }
+.theme { flex-shrink: 0 }
+main { flex: 1; display: flex }
+main section {
+  flex: 1;
+  min-width: 0;
+  padding-block: 5.65svh 3.75svh;
+  outline: none;
+  scroll-margin-top: 24svh
+}
+#start {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: var(--slide-gap) 4.5vw
+}
+#takeaways, #takeaways:target + #start { display: none }
+#takeaways:target { display: flex; flex-direction: column; gap: var(--slide-gap) }
+.slide-title .eyebrow {
+  font-size: clamp(1rem, min(1.72vw, 3.15svh), 2.15rem);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: .01em
+}
+.slide-title :is(h1, h2) {
+  font-size: clamp(2rem, min(3.08vw, 5.6svh), 4.1rem);
+  font-weight: 665;
+  letter-spacing: -.017em;
+  line-height: 1.12;
+  margin-top: var(--heading-gap)
+}
+.slide-title .tagline {
+  font-size: clamp(1.15rem, min(1.95vw, 3.5svh), 2.45rem);
+  margin-top: 1.2svh
+}
+main .lines {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3svh;
+  padding-bottom: 1.2svh
+}
+main .lines p {
+  flex-direction: column;
+  gap: .32em;
+  padding: 0 0 0 .9em;
+  border: 0;
+  border-left: .15em solid var(--blue);
+  font-size: clamp(1rem, min(1.77vw, 3.02svh), 2.18rem)
+}
+main .lines p b { color: var(--blue); font-size: 1.13em; line-height: 1.18; letter-spacing: -.02em }
+main .lines p span { color: var(--ink); font-size: 1em; line-height: 1.34; text-wrap: pretty }
+main nav {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 3svh;
+  padding-block: 4.5svh 2svh
+}
+main nav a, .cards article {
+  border: clamp(1px, .13vw, 2px) solid color-mix(in srgb, var(--line) 80%, var(--paper));
+  border-radius: clamp(16px, 1.55vw, 30px);
+  background: var(--paper);
+  color: var(--ink)
+}
+main nav a {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+  padding: 2.3vw;
+  box-shadow: var(--shadow);
+  text-decoration: none
+}
+main nav a:first-child { background: var(--primary); color: var(--on-primary); border-color: transparent }
+main nav a:hover { outline: 3px solid var(--blue); outline-offset: 4px; text-decoration: none }
+main nav span { position: absolute; top: 10%; right: 8%; font-size: clamp(1.6rem, 2.6vw, 3.6rem); line-height: 1 }
+main nav h2 { font-size: clamp(1.5rem, min(3vw, 5.35svh), 3.8rem); margin: 1em 0 .25em; line-height: 1.2; letter-spacing: -.035em }
+main nav p { font-size: clamp(1rem, min(1.62vw, 3svh), 2.1rem); line-height: 1.4 }
+.cards {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: clamp(12px, 1vw, 24px)
+}
+.cards article {
+  padding: clamp(16px, min(1.55vw, 2.95svh), 36px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(16px, min(2.12vw, 3.7svh), 44px);
+  color: var(--blue)
+}
+.card-top { display: flex; align-items: center; justify-content: space-between; font-size: clamp(1.2rem, min(2vw, 3.7svh), 2.6rem); line-height: 1 }
+.card-top svg { width: 1.5em; height: 1.5em; stroke: currentColor; stroke-width: 1.95; fill: none; stroke-linecap: round; stroke-linejoin: round }
+.cards h3 { font-size: clamp(1.24rem, min(2.22vw, 4.08svh), 2.82rem); font-weight: 635; line-height: 1.18; letter-spacing: -.01em }
+.cards p { color: var(--ink); font-size: clamp(1.02rem, min(1.73vw, 3.13svh), 2.2rem); line-height: 1.45; text-wrap: pretty }
+#takeaways .button {
+  align-self: flex-start;
+  border: 2px solid var(--line);
+  background: transparent;
+  font-size: clamp(1rem, min(1.5vw, 2.76svh), 1.95rem);
+  padding: .65em .8em;
+  line-height: 1.28;
+  font-weight: 500
+}
+@media (min-width: 800px) and (min-aspect-ratio: 19/10), (min-width: 800px) and (max-height: 670px) {
+  body { --slide-gap: 3.2svh; --heading-gap: 2.8svh }
+  main section { padding-block: 3.6svh 3svh }
+  .nav { height: 13svh }
+  main .lines { gap: 2.6svh }
+}
+/* Use the extra vertical room on 4:3 classroom projectors for larger text. */
+@media (min-width: 800px) and (max-aspect-ratio: 3/2) {
+  .nav .brand { font-size: min(2.3vw, 2.6rem) }
+  .course, .slide-title .eyebrow { font-size: min(1.9vw, 2.2rem) }
+  .slide-title :is(h1, h2) { font-size: min(3.6vw, 4.1rem) }
+  main .lines p { font-size: min(2vw, 2.78svh, 2.3rem) }
+  main nav p { font-size: min(1.9vw, 2.1rem) }
+  .cards article { padding: 1.8vw; gap: 3.8svh }
+  .card-top { font-size: min(2.45vw, 2.65rem) }
+  .cards h3 { font-size: min(2.46vw, 3rem) }
+  .cards p { font-size: min(2.04vw, 2.94svh, 2.45rem) }
+  #takeaways .button { font-size: min(1.85vw, 1.95rem) }
+}
+@media (max-width: 799px), (orientation: portrait) {
+  body { padding: 0; --gutter: clamp(18px, 5vw, 44px); --slide-gap: 24px; --heading-gap: 15px; background: var(--bg) }
+  .deck { border-radius: 0; min-height: 100svh }
+  .nav { height: auto; min-height: 80px; padding-block: 18px; gap: 12px }
+  main section { padding-block: 28px }
+  #start { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; gap: 28px }
+  main .lines { gap: 24px; padding: 0 }
+  main .lines p { font-size: 1.1rem }
+  main nav { grid-area: auto; padding: 0; gap: 16px; grid-template-columns: 1fr 1fr; grid-template-rows: auto }
+  main nav a { padding: 22px; min-height: 154px }
+  .cards { grid-template-columns: 1fr; gap: 16px }
+  .cards article { padding: 22px; gap: 16px }
+  .cards h3 { font-size: 1.5rem }
+  .cards p { font-size: 1.1rem }
+  .card-top { font-size: 1.35rem }
+}
+@media (max-width: 560px) {
+  .nav { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px }
+  .course { margin: 0; font-size: .95rem }
+  .theme { grid-row: 1 / 3; grid-column: 2 }
+  main nav { grid-template-columns: 1fr }
+  .cards article { padding: 18px }
 }

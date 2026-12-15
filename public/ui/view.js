@@ -38,7 +38,7 @@ export const announce = s => {
 };
 export const main = document.querySelector('#main');
 export function identity(title) {
-  document.title = title + ' · DecisionFlow';
+  document.title = title + ' · FindYourFit';
 }
 export function focusTitle() {
   const h = main.querySelector('h1');

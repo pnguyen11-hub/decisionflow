@@ -174,6 +174,23 @@ footer .wrap,
   letter-spacing: -.055em
 }
 
+.wordmark {
+  color: var(--ink);
+  white-space: nowrap;
+  letter-spacing: -.035em
+}
+
+.wordmark > span {
+  color: var(--hero-blue)
+}
+
+.tagline {
+  color: color-mix(in srgb, var(--ink) 68%, var(--muted));
+  letter-spacing: -.012em;
+  line-height: 1.32;
+  text-wrap: balance
+}
+
 .brandmark {
   position: relative;
   width: 28px;
@@ -260,16 +277,29 @@ h1 {
   font-weight: 610
 }
 
-.hero h1 {
-  font-size: clamp(3rem, 5.4vw, 5.15rem);
-  line-height: 1.015;
-  letter-spacing: -.055em;
-  margin: 25px 0 20px
+.herocopy {
+  text-align: center;
+  min-width: 0
 }
 
-.hero h1 em {
-  font-style: normal;
-  color: var(--hero-blue)
+.herocopy :is(.eyebrow, .actions) {
+  justify-content: center
+}
+
+.herocopy :is(.intro, .hint) {
+  margin-inline: auto
+}
+
+.hero h1 {
+  font-size: clamp(3rem, 5.4vw, 5.15rem);
+  line-height: 1.06;
+  font-weight: 650;
+  margin: 25px 0 16px
+}
+
+.hero .tagline {
+  font-size: clamp(1.08rem, 1.94vw, 1.57rem);
+  margin-bottom: 22px
 }
 
 .intro,
@@ -1230,7 +1260,7 @@ th small,
   }
 
   .hero h1 {
-    font-size: clamp(3rem, 10vw, 4.1rem);
+    font-size: clamp(2.5rem, 12.4vw, 4.1rem);
     margin: 18px 0 14px
   }
 
@@ -1322,6 +1352,12 @@ th small,
   .spread {
     gap: 8px
   }
+}
+
+@media(max-width:360px) {
+  .nav nav { gap: 9px }
+  .nav .brand { font-size: 1.02rem }
+  .nav .brandmark { display: none }
 }
 
 @media(prefers-reduced-motion:reduce) {
